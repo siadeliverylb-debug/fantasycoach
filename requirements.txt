@@ -1,7 +1,11 @@
-fastapi>=0.115
-uvicorn[standard]>=0.30
-anthropic>=0.40
-requests>=2.31
-python-dotenv>=1.0
-itsdangerous>=2.2
-email-validator>=2.0
+# Exact pins: with ">=" every Fly deploy silently installed whatever was newest
+# that day, so an upstream release (e.g. a breaking anthropic SDK major) could
+# take the site down on an unrelated commit. These are the newest releases as of
+# the last deploy (2026-10-29). Upgrade deliberately, one package at a time.
+fastapi==0.162.0
+uvicorn[standard]==0.54.0
+anthropic==2.3.0
+requests==2.34.2
+python-dotenv==1.2.4
+itsdangerous==2.2.0
+email-validator==2.3.0

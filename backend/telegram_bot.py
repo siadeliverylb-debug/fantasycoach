@@ -96,6 +96,10 @@ def _handle_message(chat_id: int, text: str) -> None:
     second identical reply landing in the chat)."""
     if text.startswith("/start"):
         _send_message(chat_id, WELCOME_MESSAGE)
+    elif text.startswith("/myid"):
+        # Lets the site owner find the number to set as ADMIN_TELEGRAM_CHAT_ID
+        # (see alerts.py). Harmless for anyone else - it's their own chat's ID.
+        _send_message(chat_id, f"Your chat ID is {chat_id}")
     elif text.startswith("/setteam"):
         parts = text.split(maxsplit=1)
         team_id = parts[1].strip() if len(parts) > 1 else ""

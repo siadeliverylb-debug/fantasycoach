@@ -6,7 +6,7 @@ import re
 
 import anthropic
 
-from . import db, tools
+from . import alerts, db, tools
 
 MODEL = "claude-opus-5"
 # Chat for anyone who hasn't paid (free weekly messages, signup bonus credits,
@@ -279,6 +279,20 @@ def _get_client() -> anthropic.Anthropic:
     return _client
 
 
+def _create_message(client: anthropic.Anthropic, **kwargs):
+    """client.messages.create(), plus a Telegram alert to the owner when it
+    fails - callers catch and hide these errors from visitors, which is how
+    an empty credit balance went unnoticed for days (see alerts.py)."""
+    try:
+        return client.messages.create(**kwargs)
+    except anthropic.APIStatusError as e:
+        alerts.ai_call_failed(e.status_code, kwargs.get("model"), str(e.message))
+        raise
+    except anthropic.APIConnectionError as e:
+        alerts.ai_call_failed(None, kwargs.get("model"), str(e))
+        raise
+
+
 def _log_usage(user_id: int | None, endpoint: str, model: str, response) -> None:
     if user_id is None:
         return
@@ -300,7 +314,7 @@ def _classify_message(message: str, user_id: int | None = None) -> tuple[bool, s
     Returns (on_topic, skill_key) - skill_key is None when off-topic or when
     the request is a plain lookup with no single matching skill."""
     client = _get_client()
-    response = client.messages.create(
+    response = _create_message(client,
         model=CLASSIFIER_MODEL,
         max_tokens=300,
         system=_cached_system(SCOPE_CLASSIFIER_SYSTEM),
@@ -357,7 +371,7 @@ def chat(
     )
 
     while True:
-        response = client.messages.create(
+        response = _create_message(client,
             model=model,
             max_tokens=MAX_TOKENS,
             system=system,
@@ -459,7 +473,7 @@ def get_draft_advice_structured(
     messages = [{"role": "user", "content": prompt}]
 
     while True:
-        response = client.messages.create(
+        response = _create_message(client,
             model=MODEL,
             max_tokens=MAX_TOKENS,
             system=system,
@@ -536,7 +550,7 @@ def rate_team(squad_summary: str) -> dict:
     """One-shot squad rating for the anonymous /rate-my-team tool - no tool
     loop (the caller passes all the stats it needs), and always FREE_MODEL,
     since it's open to anyone without an account."""
-    response = _get_client().messages.create(
+    response = _create_message(_get_client(),
         model=FREE_MODEL,
         max_tokens=MAX_TOKENS,
         system=RATE_TEAM_SYSTEM,
@@ -606,7 +620,7 @@ def get_captain_picks_content(gameweek: int) -> dict:
     messages = [{"role": "user", "content": prompt}]
 
     while True:
-        response = client.messages.create(
+        response = _create_message(client,
             model=MODEL,
             max_tokens=MAX_TOKENS,
             system=system,
@@ -705,7 +719,7 @@ def get_differentials_content(gameweek: int) -> dict:
     messages = [{"role": "user", "content": prompt}]
 
     while True:
-        response = client.messages.create(
+        response = _create_message(client,
             model=MODEL,
             max_tokens=MAX_TOKENS,
             system=system,
