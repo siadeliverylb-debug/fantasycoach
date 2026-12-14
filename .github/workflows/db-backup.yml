@@ -57,3 +57,21 @@ jobs:
           name: db-backup-${{ github.run_id }}
           path: backup.db.gpg
           retention-days: 90
+
+      # The backup failed silently every night from 2026-12-03 - nobody looks
+      # at the Actions tab, so say so where it'll be seen.
+      - name: Alert on Telegram
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ADMIN_TELEGRAM_CHAT_ID: ${{ secrets.ADMIN_TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$ADMIN_TELEGRAM_CHAT_ID" ]; then
+            echo "Telegram secrets not set - skipping the alert."
+            exit 0
+          fi
+          curl -s -o /dev/null --max-time 20 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${ADMIN_TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=🚨 fantasycoach.org nightly database backup failed (if it's the ssh step, FLY_SSH_TOKEN has probably expired):
+          ${RUN_URL}"

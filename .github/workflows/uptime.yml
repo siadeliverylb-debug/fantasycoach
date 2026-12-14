@@ -1,0 +1,56 @@
+name: Uptime check
+
+# Runs outside Fly, so it still fires when the whole app is down (the in-app
+# Telegram alert in backend/alerts.py only covers failing Claude calls while
+# the server itself is up). The captain-picks/differentials endpoints return
+# 503 when SIA can't generate this gameweek's picks, so they double as an AI
+# check without spending a paid chat call.
+#
+# Alerts go to Telegram when the repo secrets TELEGRAM_BOT_TOKEN and
+# ADMIN_TELEGRAM_CHAT_ID are set; either way a failure marks the run red.
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check the site and SIA's public pages
+        run: |
+          failed=""
+          for path in / /api/public/captain-picks /api/public/differentials; do
+            # A cache miss makes the server generate picks with Claude first,
+            # which can take a minute - hence the long timeout.
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 150 "https://fantasycoach.org$path" || true)
+            echo "$path -> $code"
+            [ "$code" = "200" ] || failed="$failed$path ($code)\n"
+          done
+          if [ -n "$failed" ]; then
+            {
+              echo "failed<<EOF"
+              printf '%b' "$failed"
+              echo "EOF"
+            } >> "$GITHUB_ENV"
+            exit 1
+          fi
+
+      - name: Alert on Telegram
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ADMIN_TELEGRAM_CHAT_ID: ${{ secrets.ADMIN_TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$ADMIN_TELEGRAM_CHAT_ID" ]; then
+            echo "Telegram secrets not set - skipping the alert."
+            exit 0
+          fi
+          curl -s -o /dev/null --max-time 20 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${ADMIN_TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=🚨 fantasycoach.org uptime check failed:
+          ${failed:-the check itself errored}
+          ${RUN_URL}"
