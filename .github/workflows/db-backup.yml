@@ -73,5 +73,5 @@ jobs:
           fi
           curl -s -o /dev/null --max-time 20 "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             --data-urlencode "chat_id=${ADMIN_TELEGRAM_CHAT_ID}" \
-            --data-urlencode "text=🚨 fantasycoach.org nightly database backup failed (if it's the ssh step, FLY_SSH_TOKEN has probably expired):
+            --data-urlencode "text=🚨 fantasycoach.org nightly database backup failed (if it's the ssh step, suspect the pinned flyctl version or FLY_SSH_TOKEN):
           ${RUN_URL}"
