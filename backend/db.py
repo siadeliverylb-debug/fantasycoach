@@ -749,10 +749,21 @@ def log_token_usage(
 
 
 def has_purchased(user_id: int) -> bool:
-    """True once a user has ever paid real money - what earns them the premium
-    chat model, rather than credits alone (every signup gets bonus credits)."""
+    """True once a user has ever paid real money (signup bonus credits don't
+    count). See main.chat for how this and has_purchased_since decide who
+    gets the premium chat model."""
     with _connect() as conn:
         row = conn.execute("SELECT 1 FROM purchases WHERE user_id = ? LIMIT 1", (user_id,)).fetchone()
+    return row is not None
+
+
+def has_purchased_since(user_id: int, days: int) -> bool:
+    """True if the user paid real money within the last `days` days."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM purchases WHERE user_id = ? AND created_at >= ? LIMIT 1", (user_id, since)
+        ).fetchone()
     return row is not None
 
 

@@ -322,6 +322,9 @@ telegram_bot.register_webhook()
 FREE_CHAT_MESSAGES_PER_GAMEWEEK = 3
 FREE_ADVICE_USES_PER_GAMEWEEK = 1
 ADVICE_CREDIT_COST = 2
+# A purchase gives premium SIA on every message (free weekly ones included)
+# for this many days; after that only credit-paid messages get premium.
+PREMIUM_DAYS_AFTER_PURCHASE = 30
 
 # Golden members get a bigger free weekly allowance instead of a discount on
 # credit-priced actions - cost is capped and predictable (a few extra free
@@ -400,14 +403,27 @@ def chat(req: ChatRequest, user: dict = Depends(auth.get_current_user)) -> ChatR
             raise HTTPException(
                 402,
                 f"You've used this week's free messages (GW{gameweek}). Buy credits above for more - "
-                "any purchase also unlocks SIA's premium AI.",
+                f"any purchase also unlocks SIA's premium AI for {PREMIUM_DAYS_AFTER_PURCHASE} days.",
             )
 
-    # Paying users (and admins) get the premium model on every turn - including
-    # their weekly free messages - while everyone else, signup bonus credits
-    # included, gets agent.FREE_MODEL. Decided up front by who the user is, not
-    # by this turn's billing tier, which isn't known until the reply is back.
-    premium = bool(is_admin or is_golden or db.has_purchased(user["id"]))
+    # Who gets the premium model (agent.MODEL) this turn - everyone else,
+    # signup bonus credits included, gets agent.FREE_MODEL:
+    # - admins and active Golden members, every turn;
+    # - anyone who paid in the last PREMIUM_DAYS_AFTER_PURCHASE days, every turn
+    #   including their free weekly messages;
+    # - any past buyer whose free chat slots are used up, so this turn is paid
+    #   for with credits - paid messages always get premium.
+    # Until 2026-12-16 any purchase gave premium on the free weekly messages
+    # for good: ~$1.55/month of Opus per active past buyer with no further
+    # revenue, so a one-time $1.19 Starter cost more than it paid in a month.
+    # Decided up front: the exact billing tier isn't known until the reply is
+    # back (see below), so "free chat slots used" stands in for "paid turn".
+    premium = bool(
+        is_admin
+        or is_golden
+        or db.has_purchased_since(user["id"], PREMIUM_DAYS_AFTER_PURCHASE)
+        or (chat_used >= free_chat_limit and db.has_purchased(user["id"]))
+    )
     history = [m.model_dump() for m in req.history]
     try:
         reply = agent.chat(history, team_id=req.team_id, user_id=user["id"], premium=premium)
