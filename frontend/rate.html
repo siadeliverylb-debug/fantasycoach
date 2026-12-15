@@ -429,7 +429,13 @@
     fetch("/api/visit", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: "/rate-my-team" }),
+      body: JSON.stringify({
+        path: "/rate-my-team",
+        ref: new URLSearchParams(location.search).get("utm_source")
+          || new URLSearchParams(location.search).get("src")
+          || new URLSearchParams(location.search).get("ref"),
+        referrer: document.referrer,
+      }),
       keepalive: true,
     }).catch(() => {});
   </script>

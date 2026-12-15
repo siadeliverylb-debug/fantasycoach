@@ -173,6 +173,11 @@ def init_db() -> None:
         page_visits_columns = {row["name"] for row in conn.execute("PRAGMA table_info(page_visits)")}
         if "country" not in page_visits_columns:
             conn.execute("ALTER TABLE page_visits ADD COLUMN country TEXT")
+        if "source" not in page_visits_columns:
+            # Where the visit came from (instagram, google, direct, ...) - see
+            # main._classify_source. NULL for visits logged before 2026-12-15
+            # and for clicks between the site's own pages.
+            conn.execute("ALTER TABLE page_visits ADD COLUMN source TEXT")
 
         user_columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
         if "is_admin" not in user_columns:
@@ -271,12 +276,48 @@ def get_last_country(visitor_id: str) -> str | None:
     return row["country"] if row else None
 
 
-def log_page_visit(visitor_id: str, path: str, country: str | None = None) -> None:
+def log_page_visit(visitor_id: str, path: str, country: str | None = None, source: str | None = None) -> None:
     with _connect() as conn:
         conn.execute(
-            "INSERT INTO page_visits (visitor_id, path, country, created_at) VALUES (?, ?, ?, ?)",
-            (visitor_id, path, country, datetime.now(timezone.utc).isoformat()),
+            "INSERT INTO page_visits (visitor_id, path, country, source, created_at) VALUES (?, ?, ?, ?, ?)",
+            (visitor_id, path, country, source, datetime.now(timezone.utc).isoformat()),
         )
+
+
+def get_source_stats(days: int = 30, country: str | None = None) -> list[dict]:
+    """New visitors in the last `days` days grouped by where their FIRST
+    visit came from (first touch), with how many of them went on to rate a
+    team or sign up - so a channel like Instagram is judged by sign-ups, not
+    just clicks. `country` filters the same way as get_visitor_stats."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    if country == "Unknown":
+        country_clause = " AND pv.country IS NULL"
+        params: tuple = ()
+    elif country:
+        country_clause = " AND pv.country = ?"
+        params = (country,)
+    else:
+        country_clause = ""
+        params = ()
+    with _connect() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT COALESCE(pv.source, 'not recorded') AS source,
+                   COUNT(*) AS visitors,
+                   SUM(EXISTS(SELECT 1 FROM funnel_events f
+                              WHERE f.visitor_id = pv.visitor_id AND f.event = 'rate_used')) AS rated,
+                   SUM(EXISTS(SELECT 1 FROM funnel_events f
+                              WHERE f.visitor_id = pv.visitor_id AND f.event = 'signup_success')) AS signed_up
+            FROM page_visits pv
+            JOIN (SELECT visitor_id, MIN(id) AS first_id FROM page_visits GROUP BY visitor_id) first
+              ON first.first_id = pv.id
+            WHERE pv.created_at >= ?{country_clause}
+            GROUP BY 1
+            ORDER BY visitors DESC
+            """,
+            (since, *params),
+        ).fetchall()
+    return [dict(r) for r in rows]
 
 
 def delete_visits_for_visitor(visitor_id: str) -> int:

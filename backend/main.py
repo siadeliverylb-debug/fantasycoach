@@ -23,7 +23,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 load_dotenv()
 
-from . import agent, auth, billing, db, telegram_bot, tools  # noqa: E402  (must load env before importing agent)
+from . import agent, auth, billing, db, telegram_bot, tools, traffic  # noqa: E402  (must load env before importing agent)
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -60,7 +60,26 @@ def _require_not_in_maintenance() -> None:
     if _maintenance_mode:
         raise HTTPException(503, "Fantasy Coach is being updated - please try again in a moment.")
 
-_TRACKED_PAGE_PATHS = {"/", "/pricing", "/rate-my-team"}
+_TRACKED_PAGE_PATHS = {"/", "/pricing", "/rate-my-team", "/captain-picks", "/differentials"}
+
+
+def _visit_beacon_script(path: str) -> str:
+    """The /api/visit beacon for the server-rendered pages - same as the one
+    inline in index/pricing/rate: only a page that actually runs JS counts,
+    and it reports the link's tag + referrer for the traffic-source stats."""
+    return (
+        "<script>\n"
+        "  (function () {\n"
+        "    var q = new URLSearchParams(location.search);\n"
+        "    fetch(\"/api/visit\", {\n"
+        "      method: \"POST\",\n"
+        "      headers: { \"Content-Type\": \"application/json\" },\n"
+        f"      body: JSON.stringify({{ path: \"{path}\", ref: q.get(\"utm_source\") || q.get(\"src\") || q.get(\"ref\"), referrer: document.referrer }}),\n"
+        "      keepalive: true,\n"
+        "    }).catch(function () {});\n"
+        "  })();\n"
+        "</script>"
+    )
 
 
 def _get_client_ip(request) -> str | None:
@@ -89,9 +108,9 @@ def _lookup_country(ip: str | None) -> str | None:
         return None
 
 
-def _record_visit(visitor_id: str, path: str, ip: str | None, is_new_visitor: bool) -> None:
+def _record_visit(visitor_id: str, path: str, ip: str | None, is_new_visitor: bool, source: str | None) -> None:
     country = _lookup_country(ip) if is_new_visitor else db.get_last_country(visitor_id)
-    db.log_page_visit(visitor_id, path, country)
+    db.log_page_visit(visitor_id, path, country, source)
 
 
 # Search engine crawlers, uptime monitors, and scraping tools hit "/" and
@@ -215,6 +234,10 @@ async def _not_found_page(request, exc):
 
 class VisitBeacon(BaseModel):
     path: str
+    # Both read by the page's JS: `ref` is the link's ?utm_source= / ?src= /
+    # ?ref= tag, `referrer` is document.referrer. See traffic.classify_source.
+    ref: str | None = None
+    referrer: str | None = None
 
 
 @app.post("/api/visit")
@@ -236,7 +259,10 @@ def record_visit(req: VisitBeacon, request: Request) -> dict:
     # A plain sync def, unlike the old middleware - FastAPI already runs it in
     # a worker thread, so the blocking DB write + geolocation call don't need
     # (and, called from a thread with no running loop, can't use) asyncio.
-    _record_visit(visitor_id, req.path, ip, is_new_visitor)
+    source = traffic.classify_source(
+        (req.ref or "")[:100], (req.referrer or "")[:500], request.headers.get("user-agent")
+    )
+    _record_visit(visitor_id, req.path, ip, is_new_visitor, source)
     return {"ok": True}
 
 
@@ -982,7 +1008,11 @@ def admin_usage(admin: dict = Depends(require_admin)) -> list[AdminUserUsage]:
 
 @app.get("/api/admin/visitors")
 def admin_visitors(days: int = 30, country: str | None = None, admin: dict = Depends(require_admin)) -> dict:
-    return {**db.get_visitor_stats(days=days, country=country), "funnel": db.get_funnel_stats(days=days, country=country)}
+    return {
+        **db.get_visitor_stats(days=days, country=country),
+        "funnel": db.get_funnel_stats(days=days, country=country),
+        "by_source": db.get_source_stats(days=days, country=country),
+    }
 
 
 @app.post("/api/admin/visitors/clear-mine")
@@ -1268,6 +1298,7 @@ def captain_picks_page() -> HTMLResponse:
     else:
         cards = '      <p class="captain-picks-empty">Picks for this gameweek are being put together - check back shortly.</p>'
 
+    beacon = _visit_beacon_script("/captain-picks")
     page_title = f"Gameweek {gameweek} Captain Picks - Fantasy Coach"
     page_description = (
         f"SIA's top 5 FPL captain picks for Gameweek {gameweek}, backed by real stats - "
@@ -1341,6 +1372,7 @@ def captain_picks_page() -> HTMLResponse:
       other outcome from following it.
     </p>
   </div>
+  {beacon}
 </body>
 </html>
 """
@@ -1381,6 +1413,7 @@ def differentials_page() -> HTMLResponse:
     else:
         cards = '      <p class="captain-picks-empty">Picks for this gameweek are being put together - check back shortly.</p>'
 
+    beacon = _visit_beacon_script("/differentials")
     page_title = f"Gameweek {gameweek} FPL Differentials - Fantasy Coach"
     page_description = (
         f"SIA's top 5 FPL differential picks for Gameweek {gameweek} - low-ownership players "
@@ -1454,6 +1487,7 @@ def differentials_page() -> HTMLResponse:
       other outcome from following it.
     </p>
   </div>
+  {beacon}
 </body>
 </html>
 """
@@ -1515,3 +1549,11 @@ def admin_visitors_page() -> HTMLResponse:
     # Same pattern as /admin - gated by the page's own fetch to
     # /api/admin/visitors (require_admin), not here.
     return _render_page("visitors.html", "style.css", "visitors.js", "favicon.png")
+
+
+@app.get("/admin/insta")
+def admin_insta_page() -> HTMLResponse:
+    # Instagram post images of SIA's picks, drawn in the browser. Same pattern
+    # as the other admin pages: the page checks /api/me for is_admin itself
+    # (the picks data it uses is public anyway).
+    return _render_page("insta.html", "style.css", "insta.js", "favicon.png")

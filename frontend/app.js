@@ -2158,6 +2158,15 @@ setInterval(loadNewsFeed, 10 * 60 * 1000); // matches the backend's own 15-min F
 fetch("/api/visit", {
   method: "POST",
   headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ path: "/" }),
+  // ref/referrer feed the "where visitors come from" stats - see
+  // traffic.classify_source on the backend.
+  body: JSON.stringify({
+    path: "/",
+    ref: (() => {
+      const q = new URLSearchParams(location.search);
+      return q.get("utm_source") || q.get("src") || q.get("ref");
+    })(),
+    referrer: document.referrer,
+  }),
   keepalive: true,
 }).catch(() => {});

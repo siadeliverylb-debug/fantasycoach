@@ -6,6 +6,20 @@ const countryTableBodyEl = document.getElementById("visitors-country-table-body"
 const dayTableBodyEl = document.getElementById("visitors-day-table-body");
 const pathTableBodyEl = document.getElementById("visitors-path-table-body");
 const funnelTableBodyEl = document.getElementById("visitors-funnel-table-body");
+const sourceTableBodyEl = document.getElementById("visitors-source-table-body");
+
+const SOURCE_LABELS = {
+  instagram: "Instagram",
+  facebook: "Facebook",
+  x: "X / Twitter",
+  telegram: "Telegram",
+  whatsapp: "WhatsApp",
+  tiktok: "TikTok",
+  google: "Google search",
+  direct: "Direct (typed, bookmark, or an app with no referrer)",
+  "referral link": "A user's invite link",
+  "not recorded": "Before tracking started",
+};
 const errorsTableBodyEl = document.getElementById("visitors-errors-table-body");
 const clearMyVisitsBtnEl = document.getElementById("clear-my-visits-btn");
 const clearMyVisitsStatusEl = document.getElementById("clear-my-visits-status");
@@ -72,6 +86,17 @@ async function loadVisitorStats() {
   );
 
   fillTable(countryTableBodyEl, data.by_country, (r) => [r.country, String(r.visits), String(r.unique_visitors)]);
+  fillTable(
+    sourceTableBodyEl,
+    data.by_source.length ? data.by_source : [{ source: "No visits yet", visitors: "", rated: "", signed_up: "" }],
+    (r) => [
+      SOURCE_LABELS[r.source] || r.source,
+      String(r.visitors),
+      String(r.rated),
+      String(r.signed_up),
+      r.visitors ? `${((r.signed_up / r.visitors) * 100).toFixed(1)}%` : "-",
+    ]
+  );
   const landed = data.funnel.steps[0].visitors;
   fillTable(funnelTableBodyEl, data.funnel.steps, (r) => [
     r.label,
