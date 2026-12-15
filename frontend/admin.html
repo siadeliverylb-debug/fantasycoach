@@ -27,11 +27,18 @@
       <!-- New sign-ups and credit purchases, newest first (refreshes every minute). -->
       <div class="admin-promo-section admin-activity">
         <div class="admin-activity-head">
-          <h2 class="admin-section-title">🔔 Sign-ups &amp; purchases <span id="activity-new-badge" class="admin-activity-badge" hidden></span></h2>
-          <button type="button" id="activity-mark-seen" class="link-btn" hidden>Mark all as seen</button>
+          <h2 class="admin-section-title">🔔 Activity <span id="activity-new-badge" class="admin-activity-badge" hidden></span></h2>
+          <div class="admin-activity-controls">
+            <select id="activity-filter" aria-label="Show">
+              <option value="all">Everything</option>
+              <option value="money">Sign-ups &amp; purchases</option>
+              <option value="action">User actions</option>
+            </select>
+            <button type="button" id="activity-mark-seen" class="link-btn" hidden>Mark all as seen</button>
+          </div>
         </div>
         <ul id="activity-list" class="admin-activity-list"></ul>
-        <p id="activity-empty" class="admin-activity-empty" hidden>No sign-ups or purchases yet.</p>
+        <p id="activity-empty" class="admin-activity-empty" hidden>Nothing here yet.</p>
       </div>
 
       <div class="admin-promo-section">

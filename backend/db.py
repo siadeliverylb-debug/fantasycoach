@@ -157,6 +157,21 @@ def init_db() -> None:
             -- identity that has used it: "v:<visitor_id cookie>" and, once
             -- logged in, "u:<user id>" - so neither a new account on the
             -- same browser nor a new browser on the same account gets another.
+            -- What users do (asked SIA, rated a team, draft review, linked a
+            -- team, redeemed a promo, used the Try box), for the activity box
+            -- on /admin. Action type and a short detail only - never what
+            -- anyone typed. user_id for accounts, visitor_id for anonymous use.
+            CREATE TABLE IF NOT EXISTS user_actions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER,
+                visitor_id TEXT,
+                action TEXT NOT NULL,
+                detail TEXT,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_user_actions_created_at ON user_actions(created_at);
+
             CREATE TABLE IF NOT EXISTS rate_free_uses (
                 subject TEXT PRIMARY KEY,
                 created_at TEXT NOT NULL
@@ -767,10 +782,37 @@ def has_purchased_since(user_id: int, days: int) -> bool:
     return row is not None
 
 
-def get_recent_activity(limit: int = 40) -> list[dict]:
-    """Newest sign-ups and purchases (admin accounts left out), merged and
-    sorted newest first - for the notification box on /admin."""
+def log_action(action: str, detail: str | None = None, user_id: int | None = None, visitor_id: str | None = None) -> None:
+    """Records one user action for the /admin activity box. Never raises -
+    a logging hiccup must not break the chat/rating it's describing."""
+    try:
+        with _connect() as conn:
+            conn.execute(
+                "INSERT INTO user_actions (user_id, visitor_id, action, detail, created_at) VALUES (?, ?, ?, ?, ?)",
+                (user_id, visitor_id, action, (detail or None) and str(detail)[:120],
+                 datetime.now(timezone.utc).isoformat()),
+            )
+    except Exception:
+        pass
+
+
+def get_recent_activity(limit: int = 60) -> list[dict]:
+    """Newest sign-ups, purchases and user actions (admin accounts left out),
+    merged and sorted newest first - for the notification box on /admin.
+    Anonymous actions carry the visitor's country instead of an email."""
     with _connect() as conn:
+        actions = conn.execute(
+            """
+            SELECT a.created_at AS at, a.action, a.detail, u.email, u.team_id,
+                   (SELECT pv.country FROM page_visits pv
+                     WHERE a.visitor_id IS NOT NULL AND pv.visitor_id = a.visitor_id AND pv.country IS NOT NULL
+                     ORDER BY pv.created_at DESC LIMIT 1) AS country
+            FROM user_actions a LEFT JOIN users u ON u.id = a.user_id
+            WHERE COALESCE(u.is_admin, 0) = 0
+            ORDER BY a.created_at DESC LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
         signups = conn.execute(
             "SELECT created_at AS at, email, team_id FROM users WHERE is_admin = 0 ORDER BY created_at DESC LIMIT ?",
             (limit,),
@@ -784,9 +826,15 @@ def get_recent_activity(limit: int = 40) -> list[dict]:
             """,
             (limit,),
         ).fetchall()
-    events = [{"type": "signup", **dict(r)} for r in signups] + [{"type": "purchase", **dict(r)} for r in purchases]
+    # Each kind keeps its own `limit`, so a busy day of chat can't push the
+    # sign-ups and purchases out of the box.
+    events = (
+        [{"type": "signup", **dict(r)} for r in signups]
+        + [{"type": "purchase", **dict(r)} for r in purchases]
+        + [{"type": "action", **dict(r)} for r in actions]
+    )
     events.sort(key=lambda e: e["at"], reverse=True)
-    return events[:limit]
+    return events
 
 
 def record_purchase(user_id: int, credits: int, amount_cents: int, provider_reference: str | None = None) -> bool:

@@ -448,22 +448,30 @@ def chat(req: ChatRequest, user: dict = Depends(auth.get_current_user)) -> ChatR
         if is_advice:
             if advice_used < free_advice_limit:
                 db.increment_advice_usage(user["id"], gameweek)
+                paid = "free advice"
             elif credits >= ADVICE_CREDIT_COST:
                 db.spend_credits(user["id"], ADVICE_CREDIT_COST)
+                paid = f"advice, {ADVICE_CREDIT_COST} credits"
             elif chat_used < free_chat_limit:
                 db.increment_chat_count(user["id"], gameweek)
+                paid = "free"
             else:
                 # Gate guarantees >= 1 credit here; a user down to their last
                 # credit pays that, which then blocks further turns.
                 db.spend_credits(user["id"], credits)
+                paid = f"advice, {credits} credit"
         else:
             if chat_used < free_chat_limit:
                 db.increment_chat_count(user["id"], gameweek)
+                paid = "free"
             elif credits >= 1:
                 db.spend_credits(user["id"], 1)
+                paid = "1 credit"
             else:
                 # Gate guarantees the free advice slot is still unused here.
                 db.increment_advice_usage(user["id"], gameweek)
+                paid = "free"
+        db.log_action("chat", f"{paid} · {'premium' if premium else 'standard'} AI", user_id=user["id"])
 
     return ChatResponse(reply=reply, is_advice=is_advice, credits=db.get_credits(user["id"]))
 
@@ -508,6 +516,8 @@ def try_sia(req: TryRequest, request: Request) -> TryResponse:
         db.try_release(day, ip_hash)
         logger.exception("agent.chat() failed for anonymous try")
         raise HTTPException(503, "SIA is temporarily unavailable - please try again in a moment.")
+    if not _is_admin_session(request):
+        db.log_action("try", visitor_id=request.cookies.get("visitor_id"))
     return TryResponse(reply=agent.strip_player_tags(reply))
 
 
@@ -749,6 +759,14 @@ def _rate_squad(squad_data: dict, cache_key: tuple, identity: dict, request: Req
         _rating_cache.clear()
     _rating_cache[cache_key] = result
     credits_left = db.get_credits(user["id"]) if user else None
+    if charged != "admin":
+        db.log_action(
+            "rate_team",
+            {"free": "free rating", "credit": f"{RATE_CREDIT_COST} credit", "golden": "Golden"}.get(charged, charged)
+            + f" · scored {rating['score']}/10",
+            user_id=user["id"] if user else None,
+            visitor_id=None if user else visitor_id,
+        )
     return RateTeamResponse(**result, charged=charged, credits_left=credits_left)
 
 
@@ -993,6 +1011,8 @@ def draft_advice(req: DraftAdviceRequest, user: dict = Depends(auth.get_current_
         if not is_admin:
             db.add_credits(user["id"], ADVICE_CREDIT_COST)
         raise HTTPException(503, "SIA is temporarily unavailable - please try again in a moment.")
+    if not is_admin:
+        db.log_action("draft_review", f"{ADVICE_CREDIT_COST} credits", user_id=user["id"])
 
     proposed = [dict(p) for p in squad]
     changes_count = 0
@@ -1225,6 +1245,8 @@ def redeem_promo_code(req: RedeemPromoCodeRequest, user: dict = Depends(auth.get
         credits = db.redeem_promo_code(req.code, user["id"])
     except ValueError as e:
         raise HTTPException(400, str(e))
+    if not user.get("is_admin"):
+        db.log_action("promo", f"+{credits} credits", user_id=user["id"])
     return {"credits_added": credits, "credits": db.get_credits(user["id"])}
 
 

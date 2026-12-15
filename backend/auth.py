@@ -118,6 +118,7 @@ def link_team(req: LinkTeamRequest, request: Request) -> MeResponse:
         raise HTTPException(409, "This FPL team ID is already registered to another account.")
     if not user.get("is_admin"):
         _log_funnel(request, "team_linked")
+        db.log_action("team_linked", f"FPL team {team_id}", user_id=user["id"])
     return _me_response(db.get_user(user["id"]))
 
 

@@ -292,6 +292,21 @@ const activityListEl = document.getElementById("activity-list");
 const activityEmptyEl = document.getElementById("activity-empty");
 const activityBadgeEl = document.getElementById("activity-new-badge");
 const activityMarkSeenEl = document.getElementById("activity-mark-seen");
+const activityFilterEl = document.getElementById("activity-filter");
+const ACTIVITY_FILTER_KEY = "fc_admin_activity_filter";
+try {
+  activityFilterEl.value = localStorage.getItem(ACTIVITY_FILTER_KEY) || "all";
+} catch {
+  /* private mode */
+}
+activityFilterEl.addEventListener("change", () => {
+  try {
+    localStorage.setItem(ACTIVITY_FILTER_KEY, activityFilterEl.value);
+  } catch {
+    /* private mode */
+  }
+  loadActivity();
+});
 const ACTIVITY_SEEN_KEY = "fc_admin_activity_seen";
 const BASE_TITLE = document.title;
 let latestActivityAt = null;
@@ -321,20 +336,35 @@ function timeAgo(iso) {
   return days < 30 ? `${days} d ago` : new Date(iso).toLocaleDateString();
 }
 
+// User actions logged by the server (db.log_action): icon + wording.
+const ACTION_TEXT = {
+  chat: ["💬", "asked SIA"],
+  try: ["🧪", "tried SIA on the home page"],
+  rate_team: ["⭐", "rated a team"],
+  draft_review: ["📋", "got a draft review"],
+  team_linked: ["🔗", "linked their FPL team"],
+  promo: ["🎟️", "redeemed a promo code"],
+};
+
 function activityItem(e, isNew) {
   const li = document.createElement("li");
   li.className = `admin-activity-item${isNew ? " is-new" : ""}`;
   const icon = document.createElement("span");
   icon.className = "admin-activity-icon";
-  icon.textContent = e.type === "purchase" ? "💳" : "🆕";
   const text = document.createElement("span");
   text.className = "admin-activity-text";
   const who = document.createElement("strong");
-  who.textContent = e.email;
+  who.textContent = e.email || (e.country ? `A visitor from ${e.country}` : "A visitor");
   text.appendChild(who);
-  if (e.type === "purchase") {
+  if (e.type === "action") {
+    const [emoji, verb] = ACTION_TEXT[e.action] || ["•", e.action];
+    icon.textContent = emoji;
+    text.appendChild(document.createTextNode(` ${verb}${e.detail ? ` · ${e.detail}` : ""}`));
+  } else if (e.type === "purchase") {
+    icon.textContent = "💳";
     text.appendChild(document.createTextNode(` bought ${e.pack} · $${e.amount_usd.toFixed(2)}`));
   } else {
+    icon.textContent = "🆕";
     text.appendChild(document.createTextNode(" signed up"));
     if (e.team_id) {
       text.appendChild(document.createTextNode(" · FPL team "));
@@ -373,11 +403,15 @@ async function loadActivity() {
     writeSeen(seen);
   }
   latestActivityAt = events.length ? events[0].at : null;
-  const newCount = events.filter((e) => seen && e.at > seen).length;
+  const filter = activityFilterEl.value;
+  const shown = events.filter((e) =>
+    filter === "all" ? true : filter === "action" ? e.type === "action" : e.type !== "action"
+  );
+  const newCount = shown.filter((e) => seen && e.at > seen).length;
 
   activityListEl.innerHTML = "";
-  events.forEach((e) => activityListEl.appendChild(activityItem(e, seen && e.at > seen)));
-  activityEmptyEl.hidden = events.length > 0;
+  shown.forEach((e) => activityListEl.appendChild(activityItem(e, seen && e.at > seen)));
+  activityEmptyEl.hidden = shown.length > 0;
   activityBadgeEl.textContent = `${newCount} new`;
   activityBadgeEl.hidden = newCount === 0;
   activityMarkSeenEl.hidden = newCount === 0;
