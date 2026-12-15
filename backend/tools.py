@@ -3,6 +3,7 @@ all backed by backend.fpl_client."""
 
 import difflib
 import re
+import unicodedata
 from datetime import datetime, timezone
 from typing import Any
 
@@ -56,19 +57,29 @@ def _serialize_player(p: dict) -> dict[str, Any]:
     }
 
 
+_LETTER_FOLDS = str.maketrans({"ß": "ss", "ø": "o", "æ": "ae", "œ": "oe", "đ": "d", "ł": "l", "ı": "i", "þ": "th"})
+
+
+def _fold(text: str) -> str:
+    """Lower-case and strip accents/special letters, so 'Gross' finds Groß,
+    'Odegaard' finds Ødegaard and 'Fernandes' finds Fernándes."""
+    text = unicodedata.normalize("NFKD", text.lower().translate(_LETTER_FOLDS))
+    return "".join(ch for ch in text if not unicodedata.combining(ch)).translate(_LETTER_FOLDS)
+
+
 def _find_players(query: str, limit: int = 5) -> list[dict]:
     players = fpl.get_bootstrap()["elements"]
-    query_l = query.lower().strip()
+    query_l = _fold(query.strip())
 
     substring_hits = [
         p for p in players
-        if query_l in p["web_name"].lower() or query_l in _player_full_name(p).lower()
+        if query_l in _fold(p["web_name"]) or query_l in _fold(_player_full_name(p))
     ]
     if substring_hits:
         substring_hits.sort(key=lambda p: p["total_points"], reverse=True)
         return substring_hits[:limit]
 
-    names = {p["id"]: f"{p['web_name']} {_player_full_name(p)}".lower() for p in players}
+    names = {p["id"]: _fold(f"{p['web_name']} {_player_full_name(p)}") for p in players}
     close = difflib.get_close_matches(query_l, names.values(), n=limit, cutoff=0.5)
     matched_ids = [pid for pid, name in names.items() if name in close]
     id_set = set(matched_ids)
@@ -136,6 +147,60 @@ def get_top_performers(position: str = "all", metric: str = "total_points", limi
 
     players = sorted(players, key=sort_key, reverse=True)[:limit]
     return {"position": position, "metric": metric, "players": [_serialize_player(p) for p in players]}
+
+
+def get_projected_points(
+    players: list[str] | None = None,
+    position: str = "all",
+    max_price: float | None = None,
+    gameweeks: int = 3,
+    limit: int = 10,
+) -> dict:
+    """Expected points (xPts) over the next `gameweeks` gameweeks, from
+    backend.projections. With `players`, projects those players (for
+    captaincy and transfer comparisons); otherwise returns the top `limit`
+    players by projected total, optionally filtered by position and price."""
+    from . import projections
+
+    proj = projections.project_all(gameweeks)
+    elements = {p["id"]: p for p in fpl.get_bootstrap()["elements"]}
+    positions = _positions()
+
+    def row(p: dict) -> dict:
+        s = _serialize_player(p)
+        pr = proj.get(p["id"], {"total": 0.0, "by_gameweek": []})
+        return {
+            "name": s["web_name"], "team": s["team_short"], "position": s["position"], "price_m": s["price_m"],
+            "status": s["status"], "news": s["news"],
+            "projected_points_total": pr["total"], "by_gameweek": pr["by_gameweek"],
+        }
+
+    if players:
+        results = []
+        for name in players[:15]:
+            matches = _find_players(name, limit=1)
+            results.append(row(matches[0]) if matches else {"error": f"No player found matching '{name}'"})
+    else:
+        candidates = list(elements.values())
+        if position.lower() != "all":
+            pos_id = {v: k for k, v in positions.items()}.get(position.upper())
+            if pos_id is None:
+                return {"error": f"Unknown position '{position}'. Use GKP, DEF, MID, FWD, or all."}
+            candidates = [p for p in candidates if p["element_type"] == pos_id]
+        if max_price is not None:
+            candidates = [p for p in candidates if p["now_cost"] / 10 <= max_price]
+        candidates.sort(key=lambda p: proj.get(p["id"], {}).get("total", 0.0), reverse=True)
+        results = [row(p) for p in candidates[: max(1, min(25, int(limit)))]]
+    return {
+        "gameweeks": [g["gameweek"] for g in (results[0].get("by_gameweek", []) if results else [])],
+        "players": results,
+        "method": (
+            "Estimated FPL points from minutes/availability, xG and xA per 90 scaled by FPL fixture "
+            "difficulty and home/away, clean sheets / goals conceded / saves, defensive contributions "
+            "and bonus rate, blended with actual points per game. Doubles count twice, blanks 0. "
+            "An estimate for comparing options - not a guarantee."
+        ),
+    }
 
 
 def get_fixture_difficulty(team_name: str, num_gameweeks: int = 5) -> dict:
@@ -802,6 +867,27 @@ TOOLS: list[dict] = [
         },
     },
     {
+        "name": "get_projected_points",
+        "description": (
+            "Projected FPL points (expected points, xPts) per gameweek for the next 1-6 gameweeks, from "
+            "minutes/availability, xG/xA per 90, fixture difficulty, home/away, clean sheets, defensive "
+            "contributions and bonus. Double gameweeks count twice, blanks 0. Use it to compare captain "
+            "options, judge transfers (is a -4 hit worth it?) and plan chips: pass `players` to project "
+            "specific players, or leave it out to get the top projected players, optionally filtered by "
+            "position and max price (transfer targets)."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "players": {"type": "array", "items": {"type": "string"}, "description": "Player names to project"},
+                "position": {"type": "string", "description": "GKP, DEF, MID, FWD, or all (when players is omitted)"},
+                "max_price": {"type": "number", "description": "Max price in £m (when players is omitted)"},
+                "gameweeks": {"type": "integer", "description": "How many upcoming gameweeks, 1-6 (default 3)"},
+                "limit": {"type": "integer", "description": "How many top players to return (default 10, max 25)"},
+            },
+        },
+    },
+    {
         "name": "get_top_performers",
         "description": "Get the top N players by a given stat, optionally filtered by position.",
         "input_schema": {
@@ -894,6 +980,7 @@ TOOLS: list[dict] = [
 ]
 
 _DISPATCH = {
+    "get_projected_points": get_projected_points,
     "search_players": search_players,
     "compare_players": compare_players,
     "get_top_performers": get_top_performers,

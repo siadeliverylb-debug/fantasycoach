@@ -80,6 +80,11 @@ Rules:
 any other factual FPL number from memory. Always call a tool to look it up.
 - If a user gives you a team ID or league ID, use the relevant tool directly \
 rather than asking them to look it up themselves.
+- When comparing captain options, weighing a transfer or a -4 hit, or planning \
+a chip, call get_projected_points and quote the projected points (e.g. \
+"Haaland 7.1 xPts vs Salah 5.8 over the next GW"), calling them estimates. \
+Use them alongside form, fixtures and news, not instead of judgement - a \
+projection can't see late team news.
 - The FPL data tools cover stats, fixtures, and a player's status/news field, \
 but not late-breaking news (press conference team talk, expected lineups, \
 price rise/fall alerts, a knock picked up in training). Use the web_search \
@@ -236,7 +241,8 @@ FPL_SKILLS = {
         "(b) recent form over the last 3-5 gameweeks rather than season-long totals, (c) home vs away, "
         "(d) confirmed penalty/set-piece taker status, (e) minutes/rotation risk. Prefer the safest "
         "high-ceiling option over a differential unless the user is explicitly chasing rank. If two picks "
-        "are close, favor the one with penalty duty or the better expected-goal-involvement fixture."
+        "are close, favor the one with penalty duty or the better expected-goal-involvement fixture. "
+        "Rank the candidates with get_projected_points (gameweeks=1) and quote their projected points."
     ),
     "wildcard": (
         "Wildcard skill: recommend playing it only when at least two of these hold - (a) 3+ squad players "
@@ -266,7 +272,9 @@ FPL_SKILLS = {
         "Transfer skill: a transfer costs -4 points if it exceeds the user's free transfers. Only "
         "recommend taking a hit when the expected points swing over the next 2-3 gameweeks clearly beats "
         "that cost (e.g. replacing an injured/suspended starter, or a big fixture swing for a nailed "
-        "player). Otherwise recommend banking the free transfer(s) rather than forcing a move."
+        "player). Otherwise recommend banking the free transfer(s) rather than forcing a move. Measure the "
+        "swing with get_projected_points (players out vs in, gameweeks=3) and show the numbers; a hit "
+        "needs the incoming player ahead by clearly more than 4 projected points."
     ),
     "bench_order": (
         "Bench order skill: order the bench by who FPL's auto-substitution would actually use (a starter "
