@@ -1879,6 +1879,65 @@ header .disclaimer {
   color: var(--accent-2);
 }
 
+/* Admin notification box: new sign-ups and purchases. */
+.admin-activity-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.admin-activity-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--accent-2);
+  color: #06210f;
+  font-size: 0.8rem;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.admin-activity-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.admin-activity-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.92rem;
+}
+
+.admin-activity-item.is-new {
+  background: rgba(0, 255, 135, 0.08);
+  border-left: 3px solid var(--accent-2);
+}
+
+.admin-activity-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-activity-when {
+  color: var(--muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.admin-activity-empty {
+  color: var(--muted);
+}
+
 /* Shown after the one free rating is used. */
 .rate-paywall {
   margin: 16px 0 0;

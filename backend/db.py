@@ -756,6 +756,28 @@ def has_purchased(user_id: int) -> bool:
     return row is not None
 
 
+def get_recent_activity(limit: int = 40) -> list[dict]:
+    """Newest sign-ups and purchases (admin accounts left out), merged and
+    sorted newest first - for the notification box on /admin."""
+    with _connect() as conn:
+        signups = conn.execute(
+            "SELECT created_at AS at, email, team_id FROM users WHERE is_admin = 0 ORDER BY created_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        purchases = conn.execute(
+            """
+            SELECT p.created_at AS at, u.email, u.team_id, p.credits, p.amount_cents
+            FROM purchases p JOIN users u ON u.id = p.user_id
+            WHERE u.is_admin = 0
+            ORDER BY p.created_at DESC LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+    events = [{"type": "signup", **dict(r)} for r in signups] + [{"type": "purchase", **dict(r)} for r in purchases]
+    events.sort(key=lambda e: e["at"], reverse=True)
+    return events[:limit]
+
+
 def record_purchase(user_id: int, credits: int, amount_cents: int, provider_reference: str | None = None) -> bool:
     """Logs an actual completed payment (via Whish Pay) - the real dollars
     taken in, as opposed to `lifetime_credits_spent` which tracks credits

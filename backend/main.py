@@ -1055,6 +1055,20 @@ _CREDIT_PRICED_PACKS = [p for p in billing.CREDIT_PACKS.values() if p["credits"]
 _CREDIT_USD_RATE = sum(p["amount_cents"] / 100 / p["credits"] for p in _CREDIT_PRICED_PACKS) / len(_CREDIT_PRICED_PACKS)
 
 
+@app.get("/api/admin/activity")
+def admin_activity(admin: dict = Depends(require_admin)) -> dict:
+    """Newest sign-ups and purchases for the notification box on /admin.
+    Purchases are labelled with their pack where the credits + price match
+    one of today's packs (older packs fall back to "N credits")."""
+    labels = {(p["credits"], p["amount_cents"]): p["label"] for p in billing.CREDIT_PACKS.values()}
+    events = db.get_recent_activity()
+    for e in events:
+        if e["type"] == "purchase":
+            e["pack"] = labels.get((e["credits"], e["amount_cents"]), f"{e['credits']} credits")
+            e["amount_usd"] = round(e["amount_cents"] / 100, 2)
+    return {"events": events}
+
+
 @app.get("/api/admin/usage")
 def admin_usage(admin: dict = Depends(require_admin)) -> list[AdminUserUsage]:
     rows = db.get_usage_summary()

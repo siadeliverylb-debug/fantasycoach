@@ -285,6 +285,112 @@ maintenanceToggleBtnEl.addEventListener("click", async () => {
   }
 });
 
+// --- Notification box: new sign-ups and credit purchases -------------------
+// "New" = newer than the last time "Mark all as seen" was pressed, remembered
+// in this browser only (a convenience for the one admin, nothing server-side).
+const activityListEl = document.getElementById("activity-list");
+const activityEmptyEl = document.getElementById("activity-empty");
+const activityBadgeEl = document.getElementById("activity-new-badge");
+const activityMarkSeenEl = document.getElementById("activity-mark-seen");
+const ACTIVITY_SEEN_KEY = "fc_admin_activity_seen";
+const BASE_TITLE = document.title;
+let latestActivityAt = null;
+
+function readSeen() {
+  try {
+    return localStorage.getItem(ACTIVITY_SEEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeSeen(value) {
+  try {
+    localStorage.setItem(ACTIVITY_SEEN_KEY, value);
+  } catch {
+    /* private mode - badge just won't persist */
+  }
+}
+
+function timeAgo(iso) {
+  const secs = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (secs < 60) return "just now";
+  if (secs < 3600) return `${Math.floor(secs / 60)} min ago`;
+  if (secs < 86400) return `${Math.floor(secs / 3600)} h ago`;
+  const days = Math.floor(secs / 86400);
+  return days < 30 ? `${days} d ago` : new Date(iso).toLocaleDateString();
+}
+
+function activityItem(e, isNew) {
+  const li = document.createElement("li");
+  li.className = `admin-activity-item${isNew ? " is-new" : ""}`;
+  const icon = document.createElement("span");
+  icon.className = "admin-activity-icon";
+  icon.textContent = e.type === "purchase" ? "💳" : "🆕";
+  const text = document.createElement("span");
+  text.className = "admin-activity-text";
+  const who = document.createElement("strong");
+  who.textContent = e.email;
+  text.appendChild(who);
+  if (e.type === "purchase") {
+    text.appendChild(document.createTextNode(` bought ${e.pack} · $${e.amount_usd.toFixed(2)}`));
+  } else {
+    text.appendChild(document.createTextNode(" signed up"));
+    if (e.team_id) {
+      text.appendChild(document.createTextNode(" · FPL team "));
+      const a = document.createElement("a");
+      a.href = `https://fantasy.premierleague.com/entry/${encodeURIComponent(e.team_id)}/history`;
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.textContent = e.team_id;
+      text.appendChild(a);
+    } else {
+      text.appendChild(document.createTextNode(" · no FPL team ID yet"));
+    }
+  }
+  const when = document.createElement("span");
+  when.className = "admin-activity-when";
+  when.textContent = timeAgo(e.at);
+  when.title = new Date(e.at).toLocaleString();
+  li.append(icon, text, when);
+  return li;
+}
+
+async function loadActivity() {
+  let events;
+  try {
+    const res = await fetch("/api/admin/activity");
+    if (!res.ok) return; // the gate message from loadAdminUsage covers 401/403
+    events = (await res.json()).events || [];
+  } catch {
+    return;
+  }
+  let seen = readSeen();
+  if (!seen && events.length) {
+    // First visit: treat everything so far as already seen, so the badge
+    // only counts what arrives from now on.
+    seen = events[0].at;
+    writeSeen(seen);
+  }
+  latestActivityAt = events.length ? events[0].at : null;
+  const newCount = events.filter((e) => seen && e.at > seen).length;
+
+  activityListEl.innerHTML = "";
+  events.forEach((e) => activityListEl.appendChild(activityItem(e, seen && e.at > seen)));
+  activityEmptyEl.hidden = events.length > 0;
+  activityBadgeEl.textContent = `${newCount} new`;
+  activityBadgeEl.hidden = newCount === 0;
+  activityMarkSeenEl.hidden = newCount === 0;
+  document.title = newCount ? `(${newCount}) ${BASE_TITLE}` : BASE_TITLE;
+}
+
+activityMarkSeenEl.addEventListener("click", () => {
+  if (latestActivityAt) writeSeen(latestActivityAt);
+  loadActivity();
+});
+
 loadAdminUsage();
 loadPromoCodes();
 loadMaintenanceMode();
+loadActivity();
+setInterval(loadActivity, 60 * 1000);

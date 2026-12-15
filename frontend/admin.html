@@ -24,6 +24,16 @@
       </div>
       <div class="admin-summary-cards" id="admin-summary-cards"></div>
 
+      <!-- New sign-ups and credit purchases, newest first (refreshes every minute). -->
+      <div class="admin-promo-section admin-activity">
+        <div class="admin-activity-head">
+          <h2 class="admin-section-title">🔔 Sign-ups &amp; purchases <span id="activity-new-badge" class="admin-activity-badge" hidden></span></h2>
+          <button type="button" id="activity-mark-seen" class="link-btn" hidden>Mark all as seen</button>
+        </div>
+        <ul id="activity-list" class="admin-activity-list"></ul>
+        <p id="activity-empty" class="admin-activity-empty" hidden>No sign-ups or purchases yet.</p>
+      </div>
+
       <div class="admin-promo-section">
         <h2 class="admin-section-title">Promo Codes</h2>
         <form id="promo-create-form" class="admin-promo-form">
