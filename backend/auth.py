@@ -53,12 +53,19 @@ def _me_response(user: dict) -> MeResponse:
 def signup(req: SignupRequest, request: Request) -> MeResponse:
     if len(req.password) < 8:
         raise HTTPException(400, "Password must be at least 8 characters.")
-    # Optional: most visitors are on a phone and can't easily find their FPL
-    # team ID (the FPL app never shows it), so they can link it after signup
-    # via /api/me/team-id instead of being blocked at the door.
-    team_id = (req.team_id or "").strip() or None
-    if team_id is not None and not team_id.isdigit():
-        raise HTTPException(400, "team_id must be numeric.")
+    # Required again since 2026-12-15 (owner's call - accounts without a team
+    # can't get squad-specific advice). It was optional from 2026-10-27
+    # because phone visitors struggle to find it (the FPL app never shows
+    # it); the sign-up form shows where to find it by default instead.
+    # Checked against FPL so a made-up number can't get past it. Accounts
+    # created without one can still link it later via /api/me/team-id.
+    team_id = (req.team_id or "").strip()
+    if not team_id:
+        raise HTTPException(400, "Enter your FPL Team ID to sign up - see \"Where do I find my Team ID?\" for help.")
+    if not team_id.isdigit():
+        raise HTTPException(400, "Your FPL Team ID is a number - digits only.")
+    if "error" in tools.get_team_preview(int(team_id)):
+        raise HTTPException(404, "Couldn't find an FPL team with that ID - check the number and try again.")
     referred_by = int(req.ref) if req.ref and req.ref.strip().isdigit() else None
     try:
         user_id = db.create_user(req.email, req.password, team_id, referred_by=referred_by)

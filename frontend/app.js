@@ -551,7 +551,9 @@ function setAuthMode(mode) {
   authPasswordEl.autocomplete = mode === "login" ? "current-password" : "new-password";
   authTeamIdEl.hidden = mode !== "signup";
   authTeamIdHelpBtnEl.hidden = mode !== "signup";
-  authTeamIdHelpEl.hidden = true;
+  // Open by default on sign-up: the ID is required and most visitors (on a
+  // phone, often inside Instagram) don't know where to find it.
+  authTeamIdHelpEl.hidden = mode !== "signup";
   authAgreeRowEl.hidden = mode !== "signup";
   authAgreeEl.checked = false;
   authErrorEl.textContent = "";
@@ -725,11 +727,16 @@ authFormEl.addEventListener("submit", async (e) => {
     return;
   }
 
-  // The team ID is optional at signup - most visitors are on a phone and the
-  // FPL app never shows it, so they can link it from inside the app later.
+  // The team ID is required at signup (checked against FPL on the server).
   const teamId = authTeamIdEl.value.trim();
-  if (authMode === "signup" && teamId && !/^\d+$/.test(teamId)) {
-    authErrorEl.textContent = "Your FPL Team ID is digits only - or leave it blank and add it later.";
+  if (authMode === "signup" && !teamId) {
+    authErrorEl.textContent = "Enter your FPL Team ID to sign up - the steps above show where to find it.";
+    authTeamIdHelpEl.hidden = false;
+    track("signup_error", "Team ID missing");
+    return;
+  }
+  if (authMode === "signup" && !/^\d+$/.test(teamId)) {
+    authErrorEl.textContent = "Your FPL Team ID is a number - digits only.";
     track("signup_error", "Team ID not digits");
     return;
   }
@@ -738,7 +745,7 @@ authFormEl.addEventListener("submit", async (e) => {
   const password = authPasswordEl.value;
   const payload =
     authMode === "signup"
-      ? { email, password, team_id: teamId || null, ref: referralCode }
+      ? { email, password, team_id: teamId, ref: referralCode }
       : { email, password };
 
   try {
