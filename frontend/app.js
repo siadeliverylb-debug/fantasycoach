@@ -21,6 +21,7 @@ const authErrorEl = document.getElementById("auth-error");
 
 const accountEmailEl = document.getElementById("account-email");
 const accountCreditsEl = document.getElementById("account-credits");
+const buyStarterEl = document.getElementById("buy-starter");
 const buySmallEl = document.getElementById("buy-small");
 const buyMediumEl = document.getElementById("buy-medium");
 const buyLargeEl = document.getElementById("buy-large");
@@ -683,7 +684,7 @@ function setGoldenBadge(isGolden, goldenUntil) {
   }
   goldenBadgeEl.hidden = false;
   const until = goldenUntil ? new Date(goldenUntil).toLocaleDateString() : "";
-  goldenBadgeEl.textContent = `🏆 Golden Boot${until ? ` until ${until}` : ""}`;
+  goldenBadgeEl.textContent = `🏆 Golden${until ? ` until ${until}` : ""}`;
 }
 
 function showAuth() {
@@ -861,10 +862,11 @@ checkoutModalContinueEl.addEventListener("click", async () => {
   }
 });
 
+buyStarterEl.addEventListener("click", () => openCheckoutModal("starter", "Starter - 3 credits - $0.99"));
 buySmallEl.addEventListener("click", () => openCheckoutModal("small", "Kick-off - 5 credits - $2.49"));
 buyMediumEl.addEventListener("click", () => openCheckoutModal("medium", "Starting XI - 15 credits - $6.29"));
 buyLargeEl.addEventListener("click", () => openCheckoutModal("large", "Captain - 40 credits - $12.49"));
-buyGoldenEl.addEventListener("click", () => openCheckoutModal("golden", "Golden Boot - 60 credits + 30 days - $14.99"));
+buyGoldenEl.addEventListener("click", () => openCheckoutModal("golden", "Golden Pass - 30 days - $3.99"));
 
 // ---------------------------------------------------------------------------
 // Formation / squad pitch view

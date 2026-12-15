@@ -210,8 +210,14 @@ def init_db() -> None:
         token_usage_columns = {row["name"] for row in conn.execute("PRAGMA table_info(token_usage)")}
         if "model" not in token_usage_columns:
             # NULL for rows logged before free chat moved off Opus - priced as
-            # agent.MODEL by agent.api_cost_usd().
+            # claude-opus-5 by agent.api_cost_usd().
             conn.execute("ALTER TABLE token_usage ADD COLUMN model TEXT")
+        # Cached input tokens, recorded separately from 2026-12-15 so they're
+        # priced at cache rates; 0 for older rows (priced as full input).
+        if "cache_read_tokens" not in token_usage_columns:
+            conn.execute("ALTER TABLE token_usage ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0")
+        if "cache_write_tokens" not in token_usage_columns:
+            conn.execute("ALTER TABLE token_usage ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0")
 
         # SQLite can't add a UNIQUE column via ALTER TABLE, so the one-account-
         # per-FPL-team-ID rule is enforced with a partial unique index instead -
@@ -726,12 +732,19 @@ def release_free_rating(subjects: list[str]) -> None:
         conn.execute(f"DELETE FROM rate_free_uses WHERE subject IN ({','.join('?' * len(subjects))})", subjects)
 
 
-def log_token_usage(user_id: int, endpoint: str, model: str, input_tokens: int, output_tokens: int) -> None:
+def log_token_usage(
+    user_id: int, endpoint: str, model: str, input_tokens: int, output_tokens: int,
+    cache_read_tokens: int = 0, cache_write_tokens: int = 0,
+) -> None:
+    """`input_tokens` is the total input including the cached parts, which
+    are also recorded on their own so the dashboard can price them at the
+    cache rates (agent.api_cost_usd) instead of full input price."""
     with _connect() as conn:
         conn.execute(
-            "INSERT INTO token_usage (user_id, endpoint, model, input_tokens, output_tokens, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (user_id, endpoint, model, input_tokens, output_tokens, datetime.now(timezone.utc).isoformat()),
+            "INSERT INTO token_usage (user_id, endpoint, model, input_tokens, output_tokens, "
+            "cache_read_tokens, cache_write_tokens, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (user_id, endpoint, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+             datetime.now(timezone.utc).isoformat()),
         )
 
 
@@ -864,7 +877,8 @@ def get_usage_summary() -> list[dict]:
         # rate - free chat on the cheap model would otherwise read as Opus cost.
         model_rows = conn.execute(
             """
-            SELECT user_id, model, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens
+            SELECT user_id, model, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
+                   SUM(cache_read_tokens) AS cache_read_tokens, SUM(cache_write_tokens) AS cache_write_tokens
             FROM token_usage
             GROUP BY user_id, model
             """

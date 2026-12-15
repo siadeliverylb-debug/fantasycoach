@@ -8,7 +8,7 @@ import anthropic
 
 from . import alerts, db, tools
 
-MODEL = "claude-opus-5"
+MODEL = "claude-opus-5-5"
 # Chat for anyone who hasn't paid (free weekly messages, signup bonus credits,
 # the landing-page "try SIA" box, Telegram) - ~50x cheaper per token than
 # MODEL, which on Opus made every active free user cost more than the average
@@ -21,17 +21,34 @@ MAX_TOKENS = 16000
 # (https://platform.claude.com/docs/en/about-claude/pricing), used only for the
 # admin usage dashboard's cost estimate - not sent to the API.
 PRICES_PER_MTOK = {
+    "claude-opus-5-5": (4.0, 20.0),
     "claude-opus-5": (5.0, 25.0),
     "claude-sonnet-5": (2.0, 10.0),
     "claude-haiku-5-5": (0.10, 0.50),
 }
+# Prompt-cache pricing relative to the model's input price: writing a
+# 5-minute cache entry costs 1.25x, reading one costs 0.1x.
+CACHE_WRITE_MULTIPLIER = 1.25
+CACHE_READ_MULTIPLIER = 0.1
 
 
-def api_cost_usd(model: str | None, input_tokens: int, output_tokens: int) -> float:
-    # Rows logged before the model was recorded were all MODEL-priced - and an
-    # unknown model is priced as MODEL too, so the dashboard errs high, not low.
-    input_price, output_price = PRICES_PER_MTOK.get(model or MODEL, PRICES_PER_MTOK[MODEL])
-    return input_tokens / 1_000_000 * input_price + output_tokens / 1_000_000 * output_price
+def api_cost_usd(
+    model: str | None, input_tokens: int, output_tokens: int, cache_read_tokens: int = 0, cache_write_tokens: int = 0
+) -> float:
+    """`input_tokens` is the total input including cached tokens (that's what
+    the dashboard shows); the cached parts are priced at their own rates.
+    Rows logged before the cache split was recorded have 0 for both, so
+    they're still priced as all full-price input - the dashboard errs high,
+    not low. Same for rows with no model / an unknown model (priced as
+    claude-opus-5, the premium model when they were logged)."""
+    input_price, output_price = PRICES_PER_MTOK.get(model or "claude-opus-5", PRICES_PER_MTOK["claude-opus-5"])
+    uncached = max(0, input_tokens - cache_read_tokens - cache_write_tokens)
+    return (
+        uncached * input_price
+        + cache_write_tokens * input_price * CACHE_WRITE_MULTIPLIER
+        + cache_read_tokens * input_price * CACHE_READ_MULTIPLIER
+        + output_tokens * output_price
+    ) / 1_000_000
 
 
 SYSTEM_PROMPT = """You are SIA, the Fantasy Coach app's FPL (Fantasy Premier \
@@ -279,10 +296,46 @@ def _get_client() -> anthropic.Anthropic:
     return _client
 
 
+def _cache_history(messages: list) -> list:
+    """Returns `messages` with a cache breakpoint on the last block of the
+    last message. In a tool-use loop every iteration resends the whole
+    conversation so far - including bulky tool results (fixture lists,
+    player stats) - and only the system prompt and tool list were cached, so
+    input was ~96% of all tokens billed. With this, each iteration reads the
+    previous one's prefix from cache at a tenth of the input price.
+    Doesn't mutate `messages` (callers keep appending to it), and only ever
+    marks one block, so with the system (<=2) and tools (1) breakpoints a
+    request stays within the API's limit of 4."""
+    if not messages:
+        return messages
+    last = messages[-1]
+    content = last.get("content")
+    if isinstance(content, str):
+        blocks = [{"type": "text", "text": content}]
+    elif isinstance(content, list) and content and isinstance(content[-1], dict):
+        blocks = list(content)
+    else:
+        return messages
+    blocks[-1] = {**blocks[-1], "cache_control": {"type": "ephemeral"}}
+    return [*messages[:-1], {**last, "content": blocks}]
+
+
 def _create_message(client: anthropic.Anthropic, **kwargs):
     """client.messages.create(), plus a Telegram alert to the owner when it
     fails - callers catch and hide these errors from visitors, which is how
-    an empty credit balance went unnoticed for days (see alerts.py)."""
+    an empty credit balance went unnoticed for days (see alerts.py).
+
+    Also applies, for every call in one place: conversation caching for the
+    tool-use loops (see _cache_history), and an explicit effort for MODEL -
+    Claude Opus 5.5 defaults to "medium", one step below the "high" that
+    Claude Opus 5 ran at, so pin "high" to keep answers as thorough as
+    before the switch."""
+    if kwargs.get("tools") and kwargs.get("messages"):
+        kwargs["messages"] = _cache_history(kwargs["messages"])
+    if kwargs.get("model") == MODEL:
+        output_config = dict(kwargs.get("output_config") or {})
+        output_config.setdefault("effort", "high")
+        kwargs["output_config"] = output_config
     try:
         return client.messages.create(**kwargs)
     except anthropic.APIStatusError as e:
@@ -297,8 +350,10 @@ def _log_usage(user_id: int | None, endpoint: str, model: str, response) -> None
     if user_id is None:
         return
     usage = response.usage
-    input_tokens = usage.input_tokens + (usage.cache_creation_input_tokens or 0) + (usage.cache_read_input_tokens or 0)
-    db.log_token_usage(user_id, endpoint, model, input_tokens, usage.output_tokens)
+    cache_read = usage.cache_read_input_tokens or 0
+    cache_write = usage.cache_creation_input_tokens or 0
+    input_tokens = usage.input_tokens + cache_write + cache_read
+    db.log_token_usage(user_id, endpoint, model, input_tokens, usage.output_tokens, cache_read, cache_write)
 
 
 def _classify_message(message: str, user_id: int | None = None) -> tuple[bool, str | None]:

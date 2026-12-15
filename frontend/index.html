@@ -161,10 +161,11 @@
         <span id="account-email" class="account-email"></span>
         <span id="account-credits" class="credits-badge"></span>
         <span id="golden-badge" class="golden-badge" hidden></span>
+        <button type="button" id="buy-golden" class="credit-btn golden-btn">🏆 Golden Pass · 30 days · $3.99</button>
+        <button type="button" id="buy-starter" class="credit-btn">Starter · +3 🪙 · $0.99</button>
         <button type="button" id="buy-small" class="credit-btn">Kick-off · +5 🪙 · $2.49</button>
         <button type="button" id="buy-medium" class="credit-btn">Starting XI · +15 🪙 · $6.29</button>
         <button type="button" id="buy-large" class="credit-btn">Captain · +40 🪙 · $12.49</button>
-        <button type="button" id="buy-golden" class="credit-btn golden-btn">🏆 Golden Boot · +60 🪙 &amp; 30 days · $14.99</button>
         <button type="button" id="invite-btn" class="link-btn">Invite a friend</button>
         <form id="promo-form" class="promo-form">
           <input id="promo-code-input" type="text" placeholder="Have a code?" autocomplete="off" />
@@ -279,6 +280,23 @@
                 <tr><th>Pack</th><th>Credits</th><th>Price</th><th>Rate</th></tr>
               </thead>
               <tbody>
+                <tr class="chat-pricing-golden-row">
+                  <td><span class="pack-icon pack-icon-golden">🏆</span>Golden Pass</td>
+                  <td>30 days</td>
+                  <td>$3.99</td>
+                  <td>
+                    <div class="rate-cell">
+                      <span class="best-rate-badge">Best value</span> premium SIA, 10 chats/GW, unlimited ratings
+                    </div>
+                  </td>
+                </tr>
+                <tr>
+                  <td><span class="pack-icon pack-icon-small">⚽</span>Starter</td>
+                  <td>3 🪙</td><td>$0.99</td>
+                  <td>
+                    <div class="rate-cell">$0.33<div class="rate-bar-track"><div class="rate-bar-fill" style="width:66%"></div></div></div>
+                  </td>
+                </tr>
                 <tr>
                   <td><span class="pack-icon pack-icon-small">⚽</span>Kick-off</td>
                   <td>5 🪙</td><td>$2.49</td>
@@ -298,17 +316,6 @@
                   <td>40 🪙</td><td>$12.49</td>
                   <td>
                     <div class="rate-cell">$0.31<div class="rate-bar-track"><div class="rate-bar-fill" style="width:62%"></div></div></div>
-                  </td>
-                </tr>
-                <tr class="chat-pricing-golden-row">
-                  <td><span class="pack-icon pack-icon-golden">🏆</span>Golden Boot</td>
-                  <td>60 🪙 + 30 days</td>
-                  <td>$14.99</td>
-                  <td>
-                    <div class="rate-cell">
-                      $0.25 <span class="best-rate-badge">Best rate</span>
-                      <div class="rate-bar-track"><div class="rate-bar-fill rate-bar-gold" style="width:50%"></div></div>
-                    </div>
                   </td>
                 </tr>
               </tbody>

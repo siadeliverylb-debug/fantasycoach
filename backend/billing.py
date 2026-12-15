@@ -35,22 +35,26 @@ CREDIT_PACKS: dict[str, dict] = {
     # Dict keys are the API contract used by /api/checkout and the frontend's
     # goToCheckout(pack) - "label" is just the display name shown at checkout,
     # football-themed, and can change freely without touching the keys.
+    # $0.99 impulse pack (2026-12-15): an easy first Whish purchase for the
+    # Lebanese audience - the two buyers so far both picked the cheapest pack.
+    "starter": {"credits": 3, "amount_cents": 99, "label": "Starter - 3 credits"},
     "small": {"credits": 5, "amount_cents": 249, "label": "Kick-off - 5 credits"},
     "medium": {"credits": 15, "amount_cents": 629, "label": "Starting XI - 15 credits"},
     "large": {"credits": 40, "amount_cents": 1249, "label": "Captain - 40 credits"},
-    # One-time "Golden Boot" pack: 60 credits + 30 days of Golden status,
-    # $0.2498/credit - deliberately below Large's $0.3123/credit so it's the
-    # best per-credit rate of any pack, not just the biggest. Still clears a
-    # positive margin even worst-case (all 60 credits spent on the most
-    # expensive action, detailed advice at ~$0.19/credit real API cost, plus
-    # Golden's bigger free-tier allowance) against the $14.99 price - see
-    # golden_days below.
-    "golden": {"credits": 60, "amount_cents": 1499, "label": "Golden Boot - 60 credits + 30 days", "golden_days": 30},
+    # "Golden Pass" (was Golden Boot: 60 credits + 30 days for $14.99): 30 days
+    # of Golden for $3.99, no credits bundled. Golden = premium SIA, unlimited
+    # Rate My Team, and a bigger free weekly chat allowance (main.py
+    # GOLDEN_FREE_*). Worst case a member maxes the allowance every week:
+    # ~43 premium messages + ~9 advice verdicts a month, roughly $2-3 of
+    # Claude Opus 5.5 with conversation caching - still under $3.99. Watch the
+    # real figure on /admin. Key stays "golden" - it's the checkout API
+    # contract the frontend posts.
+    "golden": {"credits": 0, "amount_cents": 399, "label": "Golden Pass - 30 days", "golden_days": 30},
 }
 
 
 class CheckoutRequest(BaseModel):
-    pack: str  # "small", "medium", "large", or "golden"
+    pack: str  # "starter", "small", "medium", "large", or "golden"
 
 
 class CheckoutResponse(BaseModel):

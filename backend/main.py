@@ -327,7 +327,10 @@ ADVICE_CREDIT_COST = 2
 # credit-priced actions - cost is capped and predictable (a few extra free
 # calls per gameweek, not a bottomless perk), so it can't threaten margin the
 # way discounting per-credit-cost actions would.
-GOLDEN_FREE_CHAT_MESSAGES_PER_GAMEWEEK = 5
+# Golden Pass ($3.99 / 30 days, billing.py): ~43 premium messages a month at
+# 10 per gameweek - the "fair use" cap that keeps a maxed-out member under
+# the price in Claude cost.
+GOLDEN_FREE_CHAT_MESSAGES_PER_GAMEWEEK = 10
 GOLDEN_FREE_ADVICE_USES_PER_GAMEWEEK = 2
 
 
@@ -1047,9 +1050,8 @@ class AdminUserUsage(BaseModel):
 # on credits redeemed that were never actually paid for (signup/referral bonuses),
 # for comparison against real API cost. Actual income uses real Whish Pay amounts
 # (db.record_purchase), not this estimate.
-_CREDIT_USD_RATE = sum(p["amount_cents"] / 100 / p["credits"] for p in billing.CREDIT_PACKS.values()) / len(
-    billing.CREDIT_PACKS
-)
+_CREDIT_PRICED_PACKS = [p for p in billing.CREDIT_PACKS.values() if p["credits"]]  # Golden Pass has none
+_CREDIT_USD_RATE = sum(p["amount_cents"] / 100 / p["credits"] for p in _CREDIT_PRICED_PACKS) / len(_CREDIT_PRICED_PACKS)
 
 
 @app.get("/api/admin/usage")
@@ -1058,7 +1060,11 @@ def admin_usage(admin: dict = Depends(require_admin)) -> list[AdminUserUsage]:
     out = []
     for r in rows:
         api_cost = sum(
-            agent.api_cost_usd(m["model"], m["input_tokens"], m["output_tokens"]) for m in r["tokens_by_model"]
+            agent.api_cost_usd(
+                m["model"], m["input_tokens"], m["output_tokens"],
+                m.get("cache_read_tokens") or 0, m.get("cache_write_tokens") or 0,
+            )
+            for m in r["tokens_by_model"]
         )
         team_name = manager_name = None
         free_transfers = None
