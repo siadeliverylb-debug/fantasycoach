@@ -503,13 +503,24 @@ RATE_GLOBAL_PER_DAY = 300
 _RATE_CACHE_MAX = 5000
 _rating_cache: dict[tuple, dict] = {}
 
+# One free rating per person, ever (see db.claim_free_rating). After that:
+# Golden members rate free, logged-in users pay this many credits, and
+# visitors are asked to sign up (the signup bonus covers several ratings).
+# The daily per-IP / global caps above now only guard the free ratings.
+RATE_CREDIT_COST = 1
+
 
 class RateTeamRequest(BaseModel):
     team_id: str
+    # Set by the page when it opens a shared link: show the saved rating if
+    # there is one, but never spend the viewer's free rating or credits on
+    # someone else's squad.
+    cached_only: bool = False
 
 
 class RatePlayersRequest(BaseModel):
     players: list[int]
+    cached_only: bool = False
 
 
 class RateTeamResponse(BaseModel):
@@ -523,6 +534,25 @@ class RateTeamResponse(BaseModel):
     weaknesses: list[str]
     transfer_tip: str
     captain_pick: str
+    # How this rating was paid for: "free" (the one free rating), "credit",
+    # "golden", "admin", or "cached" (already rated - cost nothing).
+    charged: str | None = None
+    credits_left: int | None = None
+
+
+def _rate_squad_expired() -> HTTPException:
+    return HTTPException(
+        404,
+        {"code": "expired", "message": "That shared rating has expired - rate your own team below."},
+    )
+
+
+def _optional_user(request: Request) -> dict | None:
+    try:
+        user_id = request.session.get("user_id")
+        return db.get_user(user_id) if user_id else None
+    except Exception:
+        return None
 
 
 def _rate_team_summary(squad_data: dict) -> str:
@@ -585,7 +615,9 @@ def rate_team(req: RateTeamRequest, request: Request) -> RateTeamResponse:
     cache_key = ("team", team_id, gameweek)
     cached = _rating_cache.get(cache_key)
     if cached:
-        return RateTeamResponse(**cached)
+        return RateTeamResponse(**cached, charged="cached")
+    if req.cached_only:
+        raise _rate_squad_expired()
 
     squad_data = tools.get_next_gameweek_squad(team_id)
     if "error" in squad_data:
@@ -604,7 +636,9 @@ def rate_picked_players(req: RatePlayersRequest, request: Request) -> RateTeamRe
     cache_key = ("players", tuple(players), gameweek)
     cached = _rating_cache.get(cache_key)
     if cached:
-        return RateTeamResponse(**cached)
+        return RateTeamResponse(**cached, charged="cached")
+    if req.cached_only:
+        raise _rate_squad_expired()
 
     squad_data = tools.build_picked_squad(req.players)
     if "error" in squad_data:
@@ -622,24 +656,66 @@ def public_players(q: str = "", position: str | None = None) -> dict:
 
 
 def _rate_squad(squad_data: dict, cache_key: tuple, identity: dict, request: Request) -> RateTeamResponse:
-    """Rate-limits, rates and caches one squad - shared by the Team ID and
+    """Charges for, rates and caches one squad - shared by the Team ID and
     picked-players endpoints. `identity` is what the response (and its share
-    link) identifies the squad by."""
-    day = time.strftime("%Y-%m-%d", time.gmtime())
-    # Same try_usage table as /api/try, under its own day key so the two
-    # tools' allowances stay separate.
-    rate_day = f"rate:{day}"
-    ip_hash = hashlib.sha256(f"{day}:{_get_client_ip(request) or 'unknown'}".encode()).hexdigest()
-    outcome = db.try_reserve(rate_day, ip_hash, RATE_PER_IP_PER_DAY, RATE_GLOBAL_PER_DAY)
-    if outcome == "ip":
-        raise HTTPException(429, "You've rated 3 teams today - sign up free to ask SIA anything about your squad.")
-    if outcome == "global":
-        raise HTTPException(429, "Today's free ratings are all used up - sign up free to ask SIA about your squad now.")
+    link) identifies the squad by. Payment is settled before the model call
+    and refunded if it fails: admin and Golden rate free, otherwise the one
+    free rating, otherwise RATE_CREDIT_COST credits (logged in) or a 402
+    asking the visitor to sign up / buy credits."""
+    user = _optional_user(request)
+    visitor_id = request.cookies.get("visitor_id")
+    free_subjects: list[str] = []
+    rate_day = ip_hash = None
+
+    if user and user.get("is_admin"):
+        charged = "admin"
+    elif user and db.user_is_golden(user["id"]):
+        charged = "golden"
+    else:
+        free_subjects = ([f"u:{user['id']}"] if user else []) + ([f"v:{visitor_id}"] if visitor_id else [])
+        if db.claim_free_rating(free_subjects):
+            charged = "free"
+            # The old daily caps now only guard free ratings - a cleared
+            # cookie per rating shouldn't be a way to get unlimited free ones.
+            day = time.strftime("%Y-%m-%d", time.gmtime())
+            rate_day = f"rate:{day}"
+            ip_hash = hashlib.sha256(f"{day}:{_get_client_ip(request) or 'unknown'}".encode()).hexdigest()
+            if db.try_reserve(rate_day, ip_hash, RATE_PER_IP_PER_DAY, RATE_GLOBAL_PER_DAY) != "ok":
+                db.release_free_rating(free_subjects)
+                raise HTTPException(
+                    429,
+                    {"code": "signup_required", "message": "Today's free ratings are used up - sign up free to get credits for more."},
+                )
+        elif user:
+            if not db.spend_credits(user["id"], RATE_CREDIT_COST):
+                raise HTTPException(
+                    402,
+                    {
+                        "code": "credits_required",
+                        "message": "You've used your free rating. Get Golden for unlimited ratings, "
+                        f"or use {RATE_CREDIT_COST} credit per rating.",
+                    },
+                )
+            charged = "credit"
+        else:
+            raise HTTPException(
+                402,
+                {
+                    "code": "signup_required",
+                    "message": "You've used your free rating. Sign up free to rate again - "
+                    f"new accounts get {db.SIGNUP_BONUS_CREDITS} free credits.",
+                },
+            )
 
     try:
         rating = agent.rate_team(_rate_team_summary(squad_data))
     except Exception:
-        db.try_release(rate_day, ip_hash)
+        # Never charge for an error: give back whatever this rating took.
+        if charged == "free":
+            db.release_free_rating(free_subjects)
+            db.try_release(rate_day, ip_hash)
+        elif charged == "credit":
+            db.add_credits(user["id"], RATE_CREDIT_COST)
         logger.exception("agent.rate_team() failed for %s", cache_key)
         raise HTTPException(503, "SIA is temporarily unavailable - please try again in a moment.")
 
@@ -652,7 +728,8 @@ def _rate_squad(squad_data: dict, cache_key: tuple, identity: dict, request: Req
     if len(_rating_cache) >= _RATE_CACHE_MAX:
         _rating_cache.clear()
     _rating_cache[cache_key] = result
-    return RateTeamResponse(**result)
+    credits_left = db.get_credits(user["id"]) if user else None
+    return RateTeamResponse(**result, charged=charged, credits_left=credits_left)
 
 
 @app.get("/api/gameweek")
@@ -1361,7 +1438,7 @@ def captain_picks_page() -> HTMLResponse:
     </div>
 
     <p class="content-crosslink"><a href="/differentials">→ This gameweek's differential picks (under 10% owned)</a></p>
-    <p class="content-crosslink"><a href="/rate-my-team">→ Rate your own FPL team out of 10 - free, no signup</a></p>
+    <p class="content-crosslink"><a href="/rate-my-team">→ Rate your own FPL team out of 10 - first rating free, no signup</a></p>
     <a href="/" class="pricing-cta">Get personalized advice for your own squad - free →</a>
 
     <p class="disclaimer pricing-disclaimer">
@@ -1476,7 +1553,7 @@ def differentials_page() -> HTMLResponse:
     </div>
 
     <p class="content-crosslink"><a href="/captain-picks">→ This gameweek's top captain picks</a></p>
-    <p class="content-crosslink"><a href="/rate-my-team">→ Rate your own FPL team out of 10 - free, no signup</a></p>
+    <p class="content-crosslink"><a href="/rate-my-team">→ Rate your own FPL team out of 10 - first rating free, no signup</a></p>
     <a href="/" class="pricing-cta">Get personalized advice for your own squad - free →</a>
 
     <p class="disclaimer pricing-disclaimer">

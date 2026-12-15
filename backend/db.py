@@ -153,6 +153,15 @@ def init_db() -> None:
 
             CREATE INDEX IF NOT EXISTS idx_funnel_events_created_at ON funnel_events(created_at);
 
+            -- Rate My Team gives one free rating per person, ever. A row per
+            -- identity that has used it: "v:<visitor_id cookie>" and, once
+            -- logged in, "u:<user id>" - so neither a new account on the
+            -- same browser nor a new browser on the same account gets another.
+            CREATE TABLE IF NOT EXISTS rate_free_uses (
+                subject TEXT PRIMARY KEY,
+                created_at TEXT NOT NULL
+            );
+
             -- AI-written content for the public /captain-picks and
             -- /differentials pages, kept here rather than in memory so a
             -- deploy or restart doesn't throw it away.
@@ -339,6 +348,8 @@ FUNNEL_STEPS = [
     ("try_used", "Asked SIA a question in the Try box"),
     ("rate_picker_opened", "Opened \"Pick my players\" on /rate-my-team (no Team ID)"),
     ("rate_used", "Rated a team on /rate-my-team"),
+    ("rate_paywall_signup", "Used the free rating, asked to sign up for more"),
+    ("rate_paywall_credits", "Logged in, out of credits, asked to buy / go Golden"),
     ("rate_signup_click", "Clicked \"Sign up free\" after a rating"),
     ("signup_started", "Started filling in the sign-up form"),
     ("signup_submitted", "Pressed \"Sign up\""),
@@ -668,7 +679,10 @@ def add_credits(user_id: int, n: int) -> None:
         )
 
 
-def spend_credits(user_id: int, n: int = 1) -> None:
+def spend_credits(user_id: int, n: int = 1) -> bool:
+    """Takes `n` credits if the balance covers them. Returns whether it did
+    (the check and the deduction are one statement, so two concurrent spends
+    can't both succeed on a balance that only covers one)."""
     with _connect() as conn:
         cur = conn.execute(
             "UPDATE billing SET credits = credits - ? WHERE user_id = ? AND credits >= ?",
@@ -679,6 +693,37 @@ def spend_credits(user_id: int, n: int = 1) -> None:
                 "UPDATE billing SET lifetime_credits_spent = lifetime_credits_spent + ? WHERE user_id = ?",
                 (n, user_id),
             )
+        return cur.rowcount > 0
+
+
+def claim_free_rating(subjects: list[str]) -> bool:
+    """Claims the one free Rate My Team rating for all of `subjects` at once
+    (see the rate_free_uses table). False - and nothing written - if any of
+    them has already used it. Atomic: the rows are inserted in one transaction
+    and the primary key rejects a second claim, so a double-click can't get
+    two free ratings."""
+    if not subjects:
+        return False
+    now = datetime.now(timezone.utc).isoformat()
+    with _connect() as conn:
+        placeholders = ",".join("?" * len(subjects))
+        if conn.execute(f"SELECT 1 FROM rate_free_uses WHERE subject IN ({placeholders}) LIMIT 1", subjects).fetchone():
+            return False
+        try:
+            conn.executemany("INSERT INTO rate_free_uses (subject, created_at) VALUES (?, ?)", [(s, now) for s in subjects])
+        except sqlite3.IntegrityError:
+            conn.rollback()
+            return False
+    return True
+
+
+def release_free_rating(subjects: list[str]) -> None:
+    """Gives the free rating back - used when SIA fails, so a visitor isn't
+    charged their one free go for an error."""
+    if not subjects:
+        return
+    with _connect() as conn:
+        conn.execute(f"DELETE FROM rate_free_uses WHERE subject IN ({','.join('?' * len(subjects))})", subjects)
 
 
 def log_token_usage(user_id: int, endpoint: str, model: str, input_tokens: int, output_tokens: int) -> None:

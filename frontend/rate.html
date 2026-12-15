@@ -4,21 +4,21 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="icon" type="image/png" href="/static/favicon.png" />
-  <title>FPL Rate My Team - Free AI Team Rating | Fantasy Coach</title>
-  <meta name="description" content="Get your Fantasy Premier League team rated out of 10 by AI in seconds - free, no signup. Strengths, weaknesses, the best transfer and a captain pick for this gameweek." />
+  <title>FPL Rate My Team - AI Team Rating out of 10 | Fantasy Coach</title>
+  <meta name="description" content="Get your Fantasy Premier League team rated out of 10 by AI in seconds - your first rating is free, no signup. Strengths, weaknesses, the best transfer and a captain pick for this gameweek." />
   <link rel="canonical" href="https://fantasycoach.org/rate-my-team" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Fantasy Coach" />
-  <meta property="og:title" content="FPL Rate My Team - free AI rating out of 10" />
-  <meta property="og:description" content="Enter your FPL team ID and SIA rates your squad, spots its weak spots and picks your transfer and captain. Free, no signup." />
+  <meta property="og:title" content="FPL Rate My Team - AI rating out of 10, first one free" />
+  <meta property="og:description" content="Enter your FPL team ID and SIA rates your squad, spots its weak spots and picks your transfer and captain. First rating free, no signup." />
   <meta property="og:url" content="https://fantasycoach.org/rate-my-team" />
   <meta property="og:image" content="https://fantasycoach.org/static/og-image.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://fantasycoach.org/static/og-image.png" />
-  <meta name="twitter:title" content="FPL Rate My Team - free AI rating out of 10" />
-  <meta name="twitter:description" content="SIA rates your FPL squad out of 10 and picks your transfer and captain. Free, no signup." />
+  <meta name="twitter:title" content="FPL Rate My Team - AI rating out of 10, first one free" />
+  <meta name="twitter:description" content="SIA rates your FPL squad out of 10 and picks your transfer and captain. First rating free, no signup." />
   <link rel="stylesheet" href="/static/style.css" />
   <script type="application/ld+json">
   {
@@ -26,7 +26,7 @@
     "@type": "WebApplication",
     "name": "FPL Rate My Team",
     "url": "https://fantasycoach.org/rate-my-team",
-    "description": "Free AI rating of your Fantasy Premier League team out of 10, with strengths, weaknesses, the best transfer and a captain pick.",
+    "description": "AI rating of your Fantasy Premier League team out of 10 - first rating free - with strengths, weaknesses, the best transfer and a captain pick.",
     "applicationCategory": "SportsApplication",
     "operatingSystem": "Web",
     "image": "https://fantasycoach.org/static/og-image.png",
@@ -41,7 +41,7 @@
     <header class="pricing-header">
       <img src="/static/logo.jpg" alt="Fantasy Coach" class="site-logo" />
       <h1>Rate My FPL Team</h1>
-      <p class="subtitle">SIA rates your squad out of 10, then picks your best transfer and captain. Free, no signup.</p>
+      <p class="subtitle">SIA rates your squad out of 10, then picks your best transfer and captain. Your first rating is free, no signup.</p>
     </header>
 
     <section class="legal-section">
@@ -85,6 +85,15 @@
       </div>
 
       <p id="rate-status" class="rate-status" hidden></p>
+      <!-- Shown once the one free rating is used (see /api/rate-team's 402). -->
+      <div id="rate-paywall" class="rate-paywall" hidden>
+        <p id="rate-paywall-text"></p>
+        <div class="rate-paywall-actions">
+          <a href="/#auth-section" class="pricing-cta" id="rate-paywall-signup" hidden>Sign up free - get 5 credits</a>
+          <a href="/pricing" class="pricing-cta" id="rate-paywall-golden" hidden>Go Golden - unlimited ratings</a>
+          <a href="/pricing" class="credit-btn" id="rate-paywall-credits" hidden>Buy credits</a>
+        </div>
+      </div>
       <p class="rate-ask-sia">Just have a quick question? <a href="/#try">Ask SIA anything, free →</a></p>
     </section>
 
@@ -129,6 +138,8 @@
       <p id="rate-transfer"></p>
       <h2>👑 Captain pick</h2>
       <p id="rate-captain"></p>
+
+      <p id="rate-charge-note" class="rate-charge-note" hidden></p>
 
       <div class="rate-share">
         <span>Share your rating:</span>
@@ -316,6 +327,30 @@
       statusEl.hidden = !text;
     }
 
+    // After the one free rating: visitors are sent to sign up (bonus
+    // credits), logged-in users to Golden or a credit pack.
+    const paywallEl = document.getElementById("rate-paywall");
+    function showPaywall(code, message) {
+      if (!code) {
+        paywallEl.hidden = true;
+        return;
+      }
+      document.getElementById("rate-paywall-text").textContent = message;
+      document.getElementById("rate-paywall-signup").hidden = code !== "signup_required";
+      document.getElementById("rate-paywall-golden").hidden = code !== "credits_required";
+      document.getElementById("rate-paywall-credits").hidden = code !== "credits_required";
+      paywallEl.hidden = false;
+      track(code === "signup_required" ? "rate_paywall_signup" : "rate_paywall_credits");
+    }
+    document.getElementById("rate-paywall-signup").addEventListener("click", () => track("rate_signup_click"));
+
+    function chargeNote(r) {
+      if (r.charged === "free") return "This was your free rating. Want another? Sign up for free credits, or go Golden for unlimited ratings.";
+      if (r.charged === "credit") return `1 credit used - ${r.credits_left} left.`;
+      if (r.charged === "golden") return "Golden member - unlimited ratings.";
+      return "";
+    }
+
     function fillList(id, items) {
       const ul = document.getElementById(id);
       ul.innerHTML = "";
@@ -337,7 +372,12 @@
       document.getElementById("rate-captain").textContent = r.captain_pick;
 
       const shareUrl = `${location.origin}${shareablePath(r)}`;
-      const shareText = `SIA rated my FPL team ${r.score}/10 for GW${r.gameweek} 🤖⚽ Rate yours free:`;
+      const note = chargeNote(r);
+      const noteEl = document.getElementById("rate-charge-note");
+      noteEl.textContent = note;
+      noteEl.hidden = !note;
+
+      const shareText = `SIA rated my FPL team ${r.score}/10 for GW${r.gameweek} 🤖⚽ Your first rating is free:`;
       document.getElementById("share-x").href =
         `https://x.com/intent/tweet?text=${encodeURIComponent(shareText)}&url=${encodeURIComponent(shareUrl)}`;
       document.getElementById("share-whatsapp").href =
@@ -372,8 +412,9 @@
     document.getElementById("rate-signup-cta").addEventListener("click", () => track("rate_signup_click"));
 
     async function requestRating(url, body, busyBtn) {
-      track("rate_used");
-      setStatus("SIA is looking at your squad... this takes about 10-20 seconds.");
+      if (!body.cached_only) track("rate_used");
+      setStatus(body.cached_only ? "Loading the shared rating..." : "SIA is looking at your squad... this takes about 10-20 seconds.");
+      showPaywall(null);
       resultEl.hidden = true;
       busyBtn.disabled = true;
       try {
@@ -384,7 +425,18 @@
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) {
-          setStatus(data.detail || "Something went wrong - please try again.");
+          // Errors are either a plain message or {code, message} - the codes
+          // signup_required / credits_required mean the free rating is used.
+          const detail = data.detail;
+          if (detail && typeof detail === "object") {
+            setStatus(detail.message || "Something went wrong - please try again.");
+            if (detail.code === "signup_required" || detail.code === "credits_required") {
+              showPaywall(detail.code, detail.message);
+              setStatus("");
+            }
+          } else {
+            setStatus(detail || "Something went wrong - please try again.");
+          }
           return;
         }
         setStatus("");
@@ -398,8 +450,12 @@
       }
     }
 
-    const rate = (teamId) => requestRating("/api/rate-team", { team_id: teamId }, submitBtn);
-    const ratePlayers = (ids) => requestRating("/api/rate-team/players", { players: ids }, pickSubmitBtn);
+    // cachedOnly: a shared link shows the saved rating but never spends the
+    // viewer's free rating or credits on someone else's squad.
+    const rate = (teamId, cachedOnly = false) =>
+      requestRating("/api/rate-team", { team_id: teamId, cached_only: cachedOnly }, submitBtn);
+    const ratePlayers = (ids, cachedOnly = false) =>
+      requestRating("/api/rate-team/players", { players: ids, cached_only: cachedOnly }, pickSubmitBtn);
 
     form.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -418,9 +474,9 @@
     const sharedPlayers = (query.get("players") || "").split(",").filter((s) => /^\d+$/.test(s)).map(Number);
     if (sharedTeam && /^\d+$/.test(sharedTeam)) {
       input.value = sharedTeam;
-      rate(sharedTeam);
+      rate(sharedTeam, true);
     } else if (sharedPlayers.length === 15) {
-      ratePlayers(sharedPlayers);
+      ratePlayers(sharedPlayers, true);
     }
 
     // Only counts as a visit once this actually runs in a real browser - see

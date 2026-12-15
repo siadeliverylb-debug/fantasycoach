@@ -1879,6 +1879,42 @@ header .disclaimer {
   color: var(--accent-2);
 }
 
+/* Shown after the one free rating is used. */
+.rate-paywall {
+  margin: 16px 0 0;
+  padding: 16px;
+  border: 1px solid var(--accent-2);
+  border-radius: 12px;
+  background: rgba(0, 255, 135, 0.06);
+}
+
+.rate-paywall p {
+  margin: 0 0 12px;
+}
+
+.rate-paywall-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.rate-paywall-actions .pricing-cta {
+  margin: 0;
+}
+
+/* `.legal-section a` (green links) outranks `.pricing-cta`, which turned the
+   button text green on its green background - keep CTA text dark. */
+.legal-section a.pricing-cta {
+  color: #06210f;
+}
+
+.rate-charge-note {
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
 .rate-score-row {
   display: flex;
   align-items: center;
