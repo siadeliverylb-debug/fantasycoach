@@ -862,7 +862,7 @@ checkoutModalContinueEl.addEventListener("click", async () => {
   }
 });
 
-buyStarterEl.addEventListener("click", () => openCheckoutModal("starter", "Starter - 3 credits - $0.99"));
+buyStarterEl.addEventListener("click", () => openCheckoutModal("starter", "Starter - 2 credits - $1.19"));
 buySmallEl.addEventListener("click", () => openCheckoutModal("small", "Kick-off - 5 credits - $2.49"));
 buyMediumEl.addEventListener("click", () => openCheckoutModal("medium", "Starting XI - 15 credits - $6.29"));
 buyLargeEl.addEventListener("click", () => openCheckoutModal("large", "Captain - 40 credits - $12.49"));

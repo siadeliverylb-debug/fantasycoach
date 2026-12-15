@@ -35,9 +35,12 @@ CREDIT_PACKS: dict[str, dict] = {
     # Dict keys are the API contract used by /api/checkout and the frontend's
     # goToCheckout(pack) - "label" is just the display name shown at checkout,
     # football-themed, and can change freely without touching the keys.
-    # $0.99 impulse pack (2026-12-15): an easy first Whish purchase for the
-    # Lebanese audience - the two buyers so far both picked the cheapest pack.
-    "starter": {"credits": 3, "amount_cents": 99, "label": "Starter - 3 credits"},
+    # Low-price first purchase for the Lebanese audience (the two buyers so
+    # far both picked the cheapest pack). Priced at $0.60/credit - the
+    # highest rate of any pack, so every bigger pack is a better deal per
+    # credit (it launched as 3 for $0.99, which undercut Kick-off and
+    # Starting XI).
+    "starter": {"credits": 2, "amount_cents": 119, "label": "Starter - 2 credits"},
     "small": {"credits": 5, "amount_cents": 249, "label": "Kick-off - 5 credits"},
     "medium": {"credits": 15, "amount_cents": 629, "label": "Starting XI - 15 credits"},
     "large": {"credits": 40, "amount_cents": 1249, "label": "Captain - 40 credits"},
