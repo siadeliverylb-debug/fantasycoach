@@ -327,10 +327,11 @@ ADVICE_CREDIT_COST = 2
 # credit-priced actions - cost is capped and predictable (a few extra free
 # calls per gameweek, not a bottomless perk), so it can't threaten margin the
 # way discounting per-credit-cost actions would.
-# Golden Pass ($3.99 / 30 days, billing.py): ~43 premium messages a month at
-# 10 per gameweek - the "fair use" cap that keeps a maxed-out member under
-# the price in Claude cost.
-GOLDEN_FREE_CHAT_MESSAGES_PER_GAMEWEEK = 10
+# Golden Pass ($3.99 / 30 days, billing.py): ~30 premium messages a month at
+# 7 per gameweek (+ ~9 advice verdicts) - the "fair use" cap that keeps a
+# maxed-out member at roughly $2.70-3.90 of Claude cost, under the price.
+# Was 10 at launch, which could cost up to ~$5 for a member using it all.
+GOLDEN_FREE_CHAT_MESSAGES_PER_GAMEWEEK = 7
 GOLDEN_FREE_ADVICE_USES_PER_GAMEWEEK = 2
 
 

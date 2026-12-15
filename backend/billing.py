@@ -48,7 +48,7 @@ CREDIT_PACKS: dict[str, dict] = {
     # of Golden for $3.99, no credits bundled. Golden = premium SIA, unlimited
     # Rate My Team, and a bigger free weekly chat allowance (main.py
     # GOLDEN_FREE_*). Worst case a member maxes the allowance every week:
-    # ~43 premium messages + ~9 advice verdicts a month, roughly $2-3 of
+    # ~30 premium messages + ~9 advice verdicts a month, roughly $2.70-3.90 of
     # Claude Opus 5.5 with conversation caching - still under $3.99. Watch the
     # real figure on /admin. Key stays "golden" - it's the checkout API
     # contract the frontend posts.
