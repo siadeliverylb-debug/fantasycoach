@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/png" href="/static/favicon.png" />
+  <title>Fantasy Coach - Instagram Posts</title>
+  <meta name="robots" content="noindex, nofollow" />
+  <link rel="stylesheet" href="/static/style.css" />
+  <style>
+    .insta-intro { color: var(--muted); max-width: 760px; line-height: 1.5; }
+    .insta-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; margin-top: 16px; }
+    .insta-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+    .insta-card h3 { margin: 0 0 10px; font-size: 15px; }
+    .insta-card canvas { width: 100%; height: auto; border-radius: 8px; display: block; background: #0d0b2e; }
+    .insta-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    .insta-btn { background: var(--accent-2); color: #0d0b2e; border: 0; border-radius: 8px; padding: 9px 14px; font-weight: 700; cursor: pointer; font-size: 14px; }
+    .insta-btn.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); }
+    .insta-caption { width: 100%; min-height: 230px; margin-top: 10px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 10px; font: 13px/1.45 inherit; resize: vertical; }
+    .insta-status { color: var(--muted); font-size: 13px; margin-left: 4px; }
+    .insta-section-title { margin-top: 28px; }
+  </style>
+</head>
+<body>
+  <div class="admin-page">
+    <a href="/admin" class="pricing-back-link">← Back to admin</a>
+    <h1 class="admin-page-title">Instagram Posts</h1>
+    <div id="insta-gate-message" class="admin-gate-message" hidden></div>
+
+    <div id="insta-content" hidden>
+      <p class="insta-intro">
+        Ready-to-post images of SIA's picks for the current gameweek, made from the same content as
+        <a href="/captain-picks">/captain-picks</a> and <a href="/differentials">/differentials</a>.
+        Post them 1-2 days before the deadline. Put <code>fantasycoach.org/?ref=insta</code> in the
+        Instagram bio - visits from Instagram are counted on <a href="/admin/visitors">Visitor Stats</a>.
+        On a phone, "Share" sends the image straight to the Instagram app.
+      </p>
+      <p id="insta-load-status" class="insta-status">Loading this gameweek's picks…</p>
+
+      <h2 class="admin-section-title insta-section-title">Captain picks</h2>
+      <div class="insta-grid">
+        <div class="insta-card">
+          <h3>Feed post (1080×1350)</h3>
+          <canvas id="cap-post" width="1080" height="1350"></canvas>
+          <div class="insta-actions" data-canvas="cap-post"></div>
+        </div>
+        <div class="insta-card">
+          <h3>Story (1080×1920)</h3>
+          <canvas id="cap-story" width="1080" height="1920"></canvas>
+          <div class="insta-actions" data-canvas="cap-story"></div>
+        </div>
+        <div class="insta-card">
+          <h3>Caption</h3>
+          <textarea id="cap-caption" class="insta-caption" spellcheck="false"></textarea>
+          <div class="insta-actions"><button type="button" class="insta-btn" data-copy="cap-caption">Copy caption</button></div>
+        </div>
+      </div>
+
+      <h2 class="admin-section-title insta-section-title">Differentials (under 10% owned)</h2>
+      <div class="insta-grid">
+        <div class="insta-card">
+          <h3>Feed post (1080×1350)</h3>
+          <canvas id="diff-post" width="1080" height="1350"></canvas>
+          <div class="insta-actions" data-canvas="diff-post"></div>
+        </div>
+        <div class="insta-card">
+          <h3>Story (1080×1920)</h3>
+          <canvas id="diff-story" width="1080" height="1920"></canvas>
+          <div class="insta-actions" data-canvas="diff-story"></div>
+        </div>
+        <div class="insta-card">
+          <h3>Caption</h3>
+          <textarea id="diff-caption" class="insta-caption" spellcheck="false"></textarea>
+          <div class="insta-actions"><button type="button" class="insta-btn" data-copy="diff-caption">Copy caption</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="/static/insta.js"></script>
+</body>
+</html>
