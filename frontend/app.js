@@ -2173,7 +2173,9 @@ fetch("/api/visit", {
     path: "/",
     ref: (() => {
       const q = new URLSearchParams(location.search);
-      return q.get("utm_source") || q.get("src") || q.get("ref");
+      // Our own tag first: Meta appends utm_source to ad links, which would
+      // otherwise hide ?ref=insta_ad behind a generic "ig".
+      return q.get("src") || q.get("ref") || q.get("utm_source");
     })(),
     referrer: document.referrer,
   }),

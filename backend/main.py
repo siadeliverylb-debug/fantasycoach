@@ -74,7 +74,7 @@ def _visit_beacon_script(path: str) -> str:
         "    fetch(\"/api/visit\", {\n"
         "      method: \"POST\",\n"
         "      headers: { \"Content-Type\": \"application/json\" },\n"
-        f"      body: JSON.stringify({{ path: \"{path}\", ref: q.get(\"utm_source\") || q.get(\"src\") || q.get(\"ref\"), referrer: document.referrer }}),\n"
+        f"      body: JSON.stringify({{ path: \"{path}\", ref: q.get(\"src\") || q.get(\"ref\") || q.get(\"utm_source\"), referrer: document.referrer }}),\n"
         "      keepalive: true,\n"
         "    }).catch(function () {});\n"
         "  })();\n"
@@ -653,6 +653,66 @@ def rate_team(req: RateTeamRequest, request: Request) -> RateTeamResponse:
     if "error" in squad_data:
         raise HTTPException(404, "Couldn't find that FPL team - check the team ID and try again.")
     return _rate_squad(squad_data, cache_key, {"team_id": team_id}, request)
+
+
+# Screenshot upload for Rate My Team: phone visitors (most of the Instagram
+# traffic) can't find their FPL Team ID - the app never shows it - and rarely
+# finish picking 15 players by hand (~2% rated a team, 2026-12-17). A
+# screenshot of the FPL app's pitch view is read by Claude, matched to real
+# players and dropped into the picker to check, fix and rate. Reading is free
+# (well under a cent); the rating itself is charged as usual.
+SCREENSHOT_PER_IP_PER_DAY = 6
+SCREENSHOT_GLOBAL_PER_DAY = 400
+SCREENSHOT_MAX_BYTES = 5 * 1024 * 1024
+_SCREENSHOT_TYPES = {"image/jpeg", "image/png", "image/webp"}
+
+
+class ScreenshotRequest(BaseModel):
+    image: str  # data URL: data:image/jpeg;base64,...
+
+
+@app.post("/api/rate-team/screenshot")
+def read_team_screenshot(req: ScreenshotRequest, request: Request) -> dict:
+    _require_not_in_maintenance()
+    if _is_bot_request(request):
+        raise HTTPException(403, "Not available.")
+    match = re.fullmatch(r"data:(image/[a-z]+);base64,([A-Za-z0-9+/=]+)", req.image.strip())
+    if not match or match.group(1) not in _SCREENSHOT_TYPES:
+        raise HTTPException(400, "Upload a screenshot image (JPG or PNG).")
+    media_type, b64 = match.group(1), match.group(2)
+    if len(b64) * 3 // 4 > SCREENSHOT_MAX_BYTES:
+        raise HTTPException(400, "That image is too big - try a normal phone screenshot.")
+
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    shot_day = f"shot:{day}"
+    ip_hash = hashlib.sha256(f"{day}:{_get_client_ip(request) or 'unknown'}".encode()).hexdigest()
+    outcome = db.try_reserve(shot_day, ip_hash, SCREENSHOT_PER_IP_PER_DAY, SCREENSHOT_GLOBAL_PER_DAY)
+    if outcome != "ok":
+        raise HTTPException(429, "Too many screenshots today - pick your players below instead.")
+
+    try:
+        read = agent.read_squad_screenshot(b64, media_type)
+    except Exception:
+        db.try_release(shot_day, ip_hash)
+        logger.exception("agent.read_squad_screenshot() failed")
+        raise HTTPException(503, "Couldn't read the screenshot right now - pick your players below instead.")
+
+    if not read.get("is_fpl_team") or not read.get("players"):
+        raise HTTPException(
+            422,
+            "That doesn't look like an FPL team. Open the FPL app on Pick Team or Points, "
+            "take a screenshot of the pitch, and upload that.",
+        )
+    result = tools.match_screenshot_players(read["players"])
+    user = _optional_user(request)
+    if not (user and user.get("is_admin")):
+        db.log_action(
+            "screenshot",
+            f"{len(result['players'])}/15 players read",
+            user_id=user["id"] if user else None,
+            visitor_id=None if user else request.cookies.get("visitor_id"),
+        )
+    return result
 
 
 @app.post("/api/rate-team/players", response_model=RateTeamResponse)

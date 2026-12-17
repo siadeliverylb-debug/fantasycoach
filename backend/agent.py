@@ -23,6 +23,7 @@ MAX_TOKENS = 16000
 PRICES_PER_MTOK = {
     "claude-opus-5-5": (4.0, 20.0),
     "claude-opus-5": (5.0, 25.0),
+    "claude-sonnet-5-5": (2.0, 10.0),
     "claude-sonnet-5": (2.0, 10.0),
     "claude-haiku-5-5": (0.10, 0.50),
 }
@@ -607,6 +608,70 @@ player to bring in, chosen from the transfer candidates list, in the same \
 position as the player going out, and check the outgoing player's price plus \
 the bank covers the incoming player's price - never describe a vague type of \
 player instead of naming one."""
+
+
+SCREENSHOT_MODEL = "claude-sonnet-5-5"  # reads small phone-screenshot text far better than Haiku; < 1 cent/image
+
+SCREENSHOT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "is_fpl_team": {
+            "type": "boolean",
+            "description": "true only if the image shows a Fantasy Premier League squad (pitch view or list)",
+        },
+        "players": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "the player's name exactly as shown"},
+                    "position": {"type": "string", "enum": ["GKP", "DEF", "MID", "FWD", "unknown"]},
+                },
+                "required": ["name", "position"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["is_fpl_team", "players"],
+    "additionalProperties": False,
+}
+
+SCREENSHOT_SYSTEM = """You read screenshots of Fantasy Premier League (FPL) squads, \
+usually from the official FPL app's Pick Team or Points pitch view. List every \
+player name you can see - the starting XI and the bench, up to 15. Copy each \
+name as shown (it's the player's short FPL name, e.g. "Haaland", "B.Fernandes", \
+"Calvert-Lewin"); drop a trailing "..." from cut-off names. Ignore everything \
+else: points, prices, fixtures like "HUL (H)", captain/vice-captain badges, \
+chip names and buttons. Position comes from the pitch row: goalkeeper row = GKP, \
+defenders = DEF, midfielders = MID, forwards = FWD; bench players are labelled \
+GKP/DEF/MID/FWD on the bench, otherwise use "unknown". If the image is not an \
+FPL squad, set is_fpl_team to false and return no players."""
+
+
+def read_squad_screenshot(image_b64: str, media_type: str) -> dict:
+    """Reads player names (and pitch rows) from a screenshot of an FPL squad,
+    for the Rate My Team upload. Returns {"is_fpl_team": bool, "players":
+    [{"name", "position"}]}; matching names to real players is
+    tools.match_screenshot_players' job."""
+    response = _create_message(_get_client(),
+        model=SCREENSHOT_MODEL,
+        max_tokens=4000,
+        system=SCREENSHOT_SYSTEM,
+        messages=[{
+            "role": "user",
+            "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": image_b64}},
+                {"type": "text", "text": "List the players in this FPL squad screenshot."},
+            ],
+        }],
+        output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCREENSHOT_SCHEMA}},
+    )
+    if response.stop_reason != "end_turn":
+        raise RuntimeError(f"read_squad_screenshot stopped with {response.stop_reason}")
+    text = next((b.text for b in response.content if b.type == "text"), "{}")
+    result = json.loads(text)
+    result["players"] = result.get("players", [])[:20]
+    return result
 
 
 def rate_team(squad_summary: str) -> dict:

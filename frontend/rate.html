@@ -45,6 +45,16 @@
     </header>
 
     <section class="legal-section">
+      <!-- Easiest path on a phone: screenshot the FPL app, SIA reads the 15 players. -->
+      <div class="rate-upload">
+        <label for="rate-upload-input" class="pricing-cta rate-upload-btn">📸 Upload a screenshot of your team</label>
+        <input id="rate-upload-input" type="file" accept="image/*" hidden />
+        <p class="rate-upload-hint">
+          In the FPL app open <strong>Pick Team</strong> or <strong>Points</strong>, take a screenshot, upload it here.
+          No Team ID needed.
+        </p>
+        <p class="rate-upload-or">or</p>
+      </div>
       <div class="rate-mode-tabs">
         <button type="button" id="mode-id" class="rate-mode-tab active">I know my Team ID</button>
         <button type="button" id="mode-pick" class="rate-mode-tab">Pick my players</button>
@@ -314,6 +324,63 @@
       }
     }
 
+    // --- Screenshot upload: SIA reads the squad, the picker gets filled in ---
+    const uploadInputEl = document.getElementById("rate-upload-input");
+
+    // Phone screenshots are large; shrink to <=1568px (what the reader uses
+    // anyway) as JPEG before sending - faster on mobile data.
+    function shrinkImage(file) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+          const scale = Math.min(1, 1568 / Math.max(img.width, img.height));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+          URL.revokeObjectURL(img.src);
+          resolve(canvas.toDataURL("image/jpeg", 0.85));
+        };
+        img.onerror = () => reject(new Error("Couldn't open that image - try a normal screenshot."));
+        img.src = URL.createObjectURL(file);
+      });
+    }
+
+    uploadInputEl.addEventListener("change", async () => {
+      const file = uploadInputEl.files && uploadInputEl.files[0];
+      uploadInputEl.value = "";
+      if (!file) return;
+      track("rate_screenshot_uploaded");
+      showPaywall(null);
+      setStatus("SIA is reading your screenshot... about 10 seconds.");
+      try {
+        const image = await shrinkImage(file);
+        const resp = await fetch("/api/rate-team/screenshot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ image }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || "Couldn't read that screenshot - pick your players below instead.");
+        for (const pos of Object.keys(SHAPE)) picked[pos] = [];
+        for (const p of data.players || []) {
+          if (picked[p.position] && picked[p.position].length < SHAPE[p.position]) picked[p.position].push(p);
+        }
+        activePos = nextOpenPos() || "GKP";
+        setMode("pick");
+        const n = allPicked().length;
+        const missing = (data.unmatched || []).length ? ` Couldn't match: ${data.unmatched.join(", ")}.` : "";
+        setStatus(
+          n === 15
+            ? "Found all 15 players - check them, then tap \"Rate my 15 players\"."
+            : `Found ${n} of 15 players - add the missing ${15 - n} below, then tap Rate.${missing}`
+        );
+        modePickPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch (err) {
+        setStatus(err.message);
+      }
+    });
+
     let searchDebounce = null;
     searchEl.addEventListener("input", () => {
       clearTimeout(searchDebounce);
@@ -487,9 +554,9 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         path: "/rate-my-team",
-        ref: new URLSearchParams(location.search).get("utm_source")
-          || new URLSearchParams(location.search).get("src")
-          || new URLSearchParams(location.search).get("ref"),
+        ref: new URLSearchParams(location.search).get("src")
+          || new URLSearchParams(location.search).get("ref")
+          || new URLSearchParams(location.search).get("utm_source"),
         referrer: document.referrer,
       }),
       keepalive: true,

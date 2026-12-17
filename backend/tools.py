@@ -390,6 +390,75 @@ def browse_players(query: str = "", position: str | None = None, limit: int = 20
     ]
 
 
+def match_screenshot_players(read: list[dict]) -> dict:
+    """Turns names read from a squad screenshot ([{"name", "position"}]) into
+    picker players (same shape as browse_players), keeping the 15-man squad
+    rules: SQUAD_SHAPE per position and MAX_PLAYERS_PER_CLUB. A name matches
+    the best-owned player with that name (and position, when the pitch row
+    gave one). Returns {"players": [...], "unmatched": [names]} - unmatched
+    ones the visitor adds by hand in the picker."""
+    positions = _positions()
+    teams = _teams()
+    found: list[dict] = []
+    unmatched: list[str] = []
+    used_ids: set[int] = set()
+    per_pos: dict[str, int] = {pos: 0 for pos in SQUAD_SHAPE}
+    per_club: dict[int, int] = {}
+    for item in read[:20]:
+        name = re.sub(r"[.…]+$", "", str(item.get("name", "")).strip())
+        if not name:
+            continue
+        want_pos = item.get("position") if item.get("position") in SQUAD_SHAPE else None
+        candidates = [
+            p for p in _find_players(name, 15)
+            if p["id"] not in used_ids and (want_pos is None or positions.get(p["element_type"]) == want_pos)
+        ]
+        # Only the closest tier of name match counts: an exact short name
+        # beats one that starts with the text, which beats one that merely
+        # contains it. Otherwise a blocked "Saka" (4th Arsenal player) fell
+        # through to "Wan-Bissaka" - a silent wrong swap; now it's reported as
+        # unmatched for the visitor to sort out.
+        q = _fold(name)
+
+        def tier(p: dict) -> int:
+            short = _fold(p["web_name"])
+            if short == q or short.split(".")[-1] == q:
+                return 0
+            if short.startswith(q) or short.split(".")[-1].startswith(q):
+                return 1
+            return 2
+
+        if candidates:
+            best = min(tier(p) for p in candidates)
+            candidates = [p for p in candidates if tier(p) == best]
+        candidates.sort(key=lambda p: float(p.get("selected_by_percent") or 0), reverse=True)
+        chosen = next(
+            (p for p in candidates
+             if per_pos[positions.get(p["element_type"])] < SQUAD_SHAPE[positions.get(p["element_type"])]
+             and per_club.get(p["team"], 0) < MAX_PLAYERS_PER_CLUB),
+            None,
+        )
+        if chosen is None:
+            unmatched.append(name)
+            continue
+        pos = positions.get(chosen["element_type"])
+        used_ids.add(chosen["id"])
+        per_pos[pos] += 1
+        per_club[chosen["team"]] = per_club.get(chosen["team"], 0) + 1
+        found.append({
+            "id": chosen["id"],
+            "web_name": chosen["web_name"],
+            "team_short": teams.get(chosen["team"], {}).get("short_name"),
+            "position": pos,
+            "price_m": chosen["now_cost"] / 10,
+            "selected_by_percent": chosen["selected_by_percent"],
+            "status": chosen["status"],
+        })
+        if len(found) == 15:
+            break
+    return {"players": found, "unmatched": unmatched}
+
+
 def build_picked_squad(element_ids: list[int]) -> dict:
     """A 15-man squad picked by hand (for visitors without their FPL Team ID),
     checked against FPL's squad rules and shaped like get_next_gameweek_squad

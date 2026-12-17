@@ -341,6 +341,7 @@ const ACTION_TEXT = {
   chat: ["💬", "asked SIA"],
   try: ["🧪", "tried SIA on the home page"],
   rate_team: ["⭐", "rated a team"],
+  screenshot: ["📸", "uploaded a team screenshot"],
   draft_review: ["📋", "got a draft review"],
   team_linked: ["🔗", "linked their FPL team"],
   promo: ["🎟️", "redeemed a promo code"],
