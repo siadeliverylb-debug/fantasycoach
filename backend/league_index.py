@@ -8,7 +8,13 @@ name and ID. A background thread copies that league here once a day, so a
 visitor types "Ghosn" or their team name and taps their team.
 
 Kept in SQLite (not memory) so a restart doesn't need the ~570-page download
-again; a refresh only replaces the copy after every page came back."""
+again; a refresh only replaces the copy after every page came back.
+
+FPL has no search over all ~11M teams, and big countries' leagues run to
+millions, so this only covers the country leagues listed in LEAGUES (keyed
+by league ID, valued by the country name geojs.io gives for a visitor's IP).
+Rate My Team shows the name search only to visitors from those countries;
+everyone else gets the screenshot upload, which works worldwide."""
 
 import logging
 import re
@@ -107,6 +113,12 @@ def is_ready() -> bool:
     return any(_refreshed_at(league_id) for league_id in LEAGUES)
 
 
+def covers_country(country: str | None) -> bool:
+    """True if this visitor's country league is listed (copied or about to
+    be) - decides whether Rate My Team offers the name search."""
+    return bool(country) and country in LEAGUES.values()
+
+
 def search(query: str, limit: int = SEARCH_LIMIT) -> list[dict]:
     """Teams whose name or manager name contains the query (accent- and
     case-insensitive). Names that start with it come first, then the best
@@ -119,7 +131,7 @@ def search(query: str, limit: int = SEARCH_LIMIT) -> list[dict]:
     with db._connect() as conn:
         rows = conn.execute(
             """
-            SELECT entry_id, entry_name, player_name, rank FROM league_entries
+            SELECT league_id, entry_id, entry_name, player_name, rank FROM league_entries
             WHERE entry_name_f LIKE ? ESCAPE '\\' OR player_name_f LIKE ? ESCAPE '\\'
             ORDER BY CASE WHEN entry_name_f LIKE ? ESCAPE '\\' OR player_name_f LIKE ? ESCAPE '\\'
                           OR player_name_f LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END,
@@ -129,6 +141,7 @@ def search(query: str, limit: int = SEARCH_LIMIT) -> list[dict]:
             (like, like, prefix, prefix, "% " + prefix, limit),
         ).fetchall()
     return [
-        {"entry_id": r["entry_id"], "entry_name": r["entry_name"], "player_name": r["player_name"], "rank": r["rank"]}
+        {"entry_id": r["entry_id"], "entry_name": r["entry_name"], "player_name": r["player_name"],
+         "rank": r["rank"], "league": LEAGUES.get(r["league_id"])}
         for r in rows
     ]

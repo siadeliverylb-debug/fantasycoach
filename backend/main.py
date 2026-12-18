@@ -746,6 +746,19 @@ def public_find_team(q: str = "") -> dict:
     return {"teams": league_index.search(q), "ready": league_index.is_ready()}
 
 
+@app.get("/api/public/find-team/available")
+def public_find_team_available(request: Request) -> dict:
+    """Whether to show "Find your team by name" to this visitor: only if
+    their country's league is copied (see league_index). Uses the country
+    the visit beacon already saved for this visitor, looking the IP up only
+    when there's none yet."""
+    visitor_id = request.cookies.get("visitor_id")
+    country = db.get_last_country(visitor_id) if visitor_id else None
+    if country is None:
+        country = _lookup_country(_get_client_ip(request))
+    return {"available": league_index.covers_country(country), "country": country}
+
+
 @app.get("/api/public/players")
 def public_players(q: str = "", position: str | None = None) -> dict:
     # Read-only FPL player data from the shared bootstrap cache, for the

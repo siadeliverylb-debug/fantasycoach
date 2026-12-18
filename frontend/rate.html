@@ -45,9 +45,10 @@
     </header>
 
     <section class="legal-section">
-      <!-- Easiest path: type your team or your name, tap it, done. Searches a
-           daily copy of the Lebanon league (backend/league_index.py). -->
-      <div class="rate-find">
+      <!-- Name search: only for visitors whose country league is copied
+           (backend/league_index.py) - shown by JS after
+           /api/public/find-team/available says so. -->
+      <div id="rate-find" class="rate-find" hidden>
         <label for="rate-find-input" class="rate-find-label">Find your team</label>
         <input id="rate-find-input" class="rate-find-input" type="search" enterkeyhint="search"
                placeholder="Your FPL team name or your name" autocomplete="off" maxlength="40" />
@@ -55,12 +56,16 @@
         <p class="rate-upload-hint">Tap your team and SIA rates it in about 15 seconds. Free, no signup.</p>
       </div>
 
-      <!-- Second path: screenshot the FPL app, SIA reads the 15 players and rates them. -->
+      <!-- Works worldwide: screenshot the FPL app, SIA reads the 15 players and
+           rates them in one step. The main button unless name search is shown. -->
       <div class="rate-upload">
-        <p class="rate-upload-or">or</p>
-        <label for="rate-upload-input" class="credit-btn rate-upload-btn">📸 Upload a screenshot of your team</label>
+        <p id="rate-upload-or" class="rate-upload-or" hidden>or</p>
+        <label for="rate-upload-input" id="rate-upload-btn" class="pricing-cta rate-upload-btn">📸 Upload a screenshot of your team</label>
         <input id="rate-upload-input" type="file" accept="image/*" hidden />
-        <p class="rate-upload-hint">From the FPL app's <strong>Pick Team</strong> or <strong>Points</strong> screen.</p>
+        <p class="rate-upload-hint">
+          Open the FPL app on <strong>Pick Team</strong> or <strong>Points</strong>, take a screenshot, upload it.
+          SIA reads your 15 players and rates them - no Team ID needed.
+        </p>
       </div>
 
       <details id="rate-more" class="rate-more">
@@ -610,7 +615,7 @@
           return;
         }
         for (const t of data.teams) {
-          const rank = t.rank ? ` · #${t.rank.toLocaleString()} in Lebanon` : "";
+          const rank = t.rank ? ` · #${t.rank.toLocaleString()}${t.league ? ` in ${t.league}` : ""}` : "";
           findResults.appendChild(findRow(t.entry_name, `${t.player_name}${rank}`, () => pickTeam(t.entry_id, t.entry_name)));
         }
       } catch {
@@ -622,6 +627,18 @@
       clearTimeout(findDebounce);
       findDebounce = setTimeout(runFind, 200);
     });
+
+    // Name search only where the visitor's country league is covered;
+    // then it goes first and the screenshot becomes the second option.
+    fetch("/api/public/find-team/available")
+      .then((r) => r.json())
+      .then((d) => {
+        if (!d.available) return;
+        document.getElementById("rate-find").hidden = false;
+        document.getElementById("rate-upload-or").hidden = false;
+        document.getElementById("rate-upload-btn").className = "credit-btn rate-upload-btn";
+      })
+      .catch(() => {});
 
     // A shared link (/rate-my-team?team=123 or ?players=1,2,...) shows that
     // squad's rating straight away.
