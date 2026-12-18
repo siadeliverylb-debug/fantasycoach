@@ -23,7 +23,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 load_dotenv()
 
-from . import agent, auth, billing, db, telegram_bot, tools, traffic  # noqa: E402  (must load env before importing agent)
+from . import agent, auth, billing, db, league_index, telegram_bot, tools, traffic  # noqa: E402  (must load env before importing agent)
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -34,6 +34,8 @@ async def _lifespan(app: FastAPI):
     # Keeps the AI-written picks pages generated ahead of visitors - see
     # _keep_picks_warm. A daemon thread, so it never holds up shutdown.
     threading.Thread(target=_keep_picks_warm, daemon=True, name="picks-warmer").start()
+    # Daily copy of the Lebanon league for "find your team by name".
+    threading.Thread(target=league_index.keep_fresh, daemon=True, name="league-index").start()
     yield
 
 
@@ -300,6 +302,7 @@ def _is_admin_session(request: Request) -> bool:
 
 
 db.init_db()
+league_index.init()
 
 # One-off admin account bootstrap/password reset, no self-serve account
 # management flow exists yet. Set ADMIN_PASSWORD_RESET="email:newpassword" as
@@ -734,6 +737,13 @@ def rate_picked_players(req: RatePlayersRequest, request: Request) -> RateTeamRe
     if "error" in squad_data:
         raise HTTPException(400, squad_data["error"])
     return _rate_squad(squad_data, cache_key, {"players": players}, request)
+
+
+@app.get("/api/public/find-team")
+def public_find_team(q: str = "") -> dict:
+    """Rate My Team's "type your team or your name" search over the Lebanon
+    league copy (see league_index) - read-only, local, no account needed."""
+    return {"teams": league_index.search(q), "ready": league_index.is_ready()}
 
 
 @app.get("/api/public/players")

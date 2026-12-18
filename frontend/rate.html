@@ -45,16 +45,26 @@
     </header>
 
     <section class="legal-section">
-      <!-- Easiest path on a phone: screenshot the FPL app, SIA reads the 15 players. -->
-      <div class="rate-upload">
-        <label for="rate-upload-input" class="pricing-cta rate-upload-btn">📸 Upload a screenshot of your team</label>
-        <input id="rate-upload-input" type="file" accept="image/*" hidden />
-        <p class="rate-upload-hint">
-          In the FPL app open <strong>Pick Team</strong> or <strong>Points</strong>, take a screenshot, upload it here.
-          No Team ID needed.
-        </p>
-        <p class="rate-upload-or">or</p>
+      <!-- Easiest path: type your team or your name, tap it, done. Searches a
+           daily copy of the Lebanon league (backend/league_index.py). -->
+      <div class="rate-find">
+        <label for="rate-find-input" class="rate-find-label">Find your team</label>
+        <input id="rate-find-input" class="rate-find-input" type="search" enterkeyhint="search"
+               placeholder="Your FPL team name or your name" autocomplete="off" maxlength="40" />
+        <div id="rate-find-results" class="rate-find-results" role="list"></div>
+        <p class="rate-upload-hint">Tap your team and SIA rates it in about 15 seconds. Free, no signup.</p>
       </div>
+
+      <!-- Second path: screenshot the FPL app, SIA reads the 15 players and rates them. -->
+      <div class="rate-upload">
+        <p class="rate-upload-or">or</p>
+        <label for="rate-upload-input" class="credit-btn rate-upload-btn">📸 Upload a screenshot of your team</label>
+        <input id="rate-upload-input" type="file" accept="image/*" hidden />
+        <p class="rate-upload-hint">From the FPL app's <strong>Pick Team</strong> or <strong>Points</strong> screen.</p>
+      </div>
+
+      <details id="rate-more" class="rate-more">
+      <summary>More options: Team ID or pick players by hand</summary>
       <div class="rate-mode-tabs">
         <button type="button" id="mode-id" class="rate-mode-tab active">I know my Team ID</button>
         <button type="button" id="mode-pick" class="rate-mode-tab">Pick my players</button>
@@ -93,6 +103,7 @@
         <div id="picker-results" class="rate-picker-results"></div>
         <button type="button" id="picker-submit" class="rate-picker-submit" disabled>Pick 15 more players</button>
       </div>
+      </details>
 
       <p id="rate-status" class="rate-status" hidden></p>
       <!-- Shown once the one free rating is used (see /api/rate-team's 402). -->
@@ -214,6 +225,7 @@
       modePickPanel.hidden = !pick;
       setStatus("");
       if (pick) {
+        document.getElementById("rate-more").open = true;
         if (!pickerOpenedTracked) {
           pickerOpenedTracked = true;
           track("rate_picker_opened");
@@ -367,8 +379,14 @@
           if (picked[p.position] && picked[p.position].length < SHAPE[p.position]) picked[p.position].push(p);
         }
         activePos = nextOpenPos() || "GKP";
-        setMode("pick");
         const n = allPicked().length;
+        // All 15 read: rate straight away - one step for the visitor. Only a
+        // partial read opens the picker to add the missing players.
+        if (n === 15) {
+          ratePlayers(allPicked().map((p) => p.id));
+          return;
+        }
+        setMode("pick");
         const missing = (data.unmatched || []).length ? ` Couldn't match: ${data.unmatched.join(", ")}.` : "";
         setStatus(
           n === 15
@@ -532,6 +550,77 @@
         return;
       }
       rate(teamId);
+    });
+
+    // --- Find your team by name (Lebanon league copy) ---
+    const findInput = document.getElementById("rate-find-input");
+    const findResults = document.getElementById("rate-find-results");
+    let findSeq = 0;
+    let findDebounce = null;
+    let findTracked = false;
+
+    function findRow(title, meta, onPick) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "rate-find-result";
+      btn.setAttribute("role", "listitem");
+      const name = document.createElement("span");
+      name.className = "rate-find-result-name";
+      name.textContent = title;
+      const sub = document.createElement("span");
+      sub.className = "rate-find-result-meta";
+      sub.textContent = meta;
+      btn.append(name, sub);
+      btn.onclick = onPick;
+      return btn;
+    }
+
+    function pickTeam(teamId, label) {
+      track("rate_team_found");
+      findResults.innerHTML = "";
+      findInput.value = label;
+      input.value = teamId;
+      rate(String(teamId));
+    }
+
+    async function runFind() {
+      const q = findInput.value.trim();
+      const seq = ++findSeq;
+      findResults.innerHTML = "";
+      if (q.length < 2) return;
+      if (!findTracked) {
+        findTracked = true;
+        track("rate_find_typed");
+      }
+      // A number is probably a Team ID - offer it directly.
+      if (/^\d{1,10}$/.test(q)) {
+        findResults.appendChild(findRow(`Team ID ${q}`, "Tap to rate this team", () => pickTeam(q, `Team ID ${q}`)));
+        return;
+      }
+      try {
+        const resp = await fetch(`/api/public/find-team?q=${encodeURIComponent(q)}`);
+        const data = await resp.json();
+        if (seq !== findSeq) return; // a newer search started
+        if (!data.ready) {
+          findResults.textContent = "Team search is starting up - try the screenshot below for now.";
+          return;
+        }
+        if (!data.teams.length) {
+          findResults.textContent = "No team found. Try your team's exact name, your name as on FPL, or the screenshot below.";
+          return;
+        }
+        for (const t of data.teams) {
+          const rank = t.rank ? ` · #${t.rank.toLocaleString()} in Lebanon` : "";
+          findResults.appendChild(findRow(t.entry_name, `${t.player_name}${rank}`, () => pickTeam(t.entry_id, t.entry_name)));
+        }
+      } catch {
+        if (seq === findSeq) findResults.textContent = "Couldn't search right now - check your connection.";
+      }
+    }
+
+    findInput.addEventListener("input", () => {
+      clearTimeout(findDebounce);
+      findDebounce = setTimeout(runFind, 200);
     });
 
     // A shared link (/rate-my-team?team=123 or ?players=1,2,...) shows that

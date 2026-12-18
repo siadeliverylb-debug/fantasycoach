@@ -369,6 +369,8 @@ FUNNEL_STEPS = [
     ("try_used", "Asked SIA a question in the Try box"),
     ("rate_picker_opened", "Opened \"Pick my players\" on /rate-my-team (no Team ID)"),
     ("rate_used", "Rated a team on /rate-my-team"),
+    ("rate_find_typed", "Typed in \"Find your team\" on /rate-my-team"),
+    ("rate_team_found", "Tapped their team in \"Find your team\""),
     ("rate_screenshot_uploaded", "Uploaded a team screenshot on /rate-my-team"),
     ("rate_paywall_signup", "Used the free rating, asked to sign up for more"),
     ("rate_paywall_credits", "Logged in, out of credits, asked to buy / go Golden"),
