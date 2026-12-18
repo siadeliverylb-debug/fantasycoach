@@ -628,6 +628,7 @@ function showApp(account) {
   adminBtnEl.hidden = !currentUserIsAdmin;
   setCredits(account.credits);
   setGoldenBadge(account.is_golden, account.golden_until);
+  prefillPendingQuestion();
 
   // Non-admin accounts are locked to their own registered FPL team - the
   // backend rejects lookups for any other team_id, so the field is read-only
@@ -2122,42 +2123,42 @@ colorModeSelectEl.addEventListener("change", () => {
   }
 });
 
+// Landing "Ask SIA" box: asking SIA needs an account, so the question is
+// kept (sessionStorage) and the visitor is taken to sign-up; once signed in,
+// the chat box is pre-filled with it (see prefillPendingQuestion).
+const PENDING_QUESTION_KEY = "fcPendingQuestion";
 const tryFormEl = document.getElementById("try-form");
 const tryInputEl = document.getElementById("try-input");
-const trySubmitEl = document.getElementById("try-submit");
-const tryReplyEl = document.getElementById("try-reply");
 const tryNoteEl = document.getElementById("try-note");
 
-tryFormEl.addEventListener("submit", async (e) => {
+tryFormEl.addEventListener("submit", (e) => {
   e.preventDefault();
   const question = tryInputEl.value.trim();
   if (!question) return;
   track("try_used");
-  trySubmitEl.disabled = true;
-  tryReplyEl.hidden = false;
-  tryReplyEl.classList.add("pending");
-  tryReplyEl.textContent = "SIA is thinking...";
   try {
-    const res = await fetch("/api/try", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question }),
-    });
-    const data = await res.json().catch(() => ({}));
-    tryReplyEl.classList.remove("pending");
-    if (res.ok) {
-      tryReplyEl.textContent = data.reply;
-      tryNoteEl.textContent = "Like it? Sign up free above to ask about your own squad.";
-      tryInputEl.disabled = true;
-      return;
-    }
-    tryReplyEl.textContent = data.detail || "SIA is temporarily unavailable - please try again in a moment.";
+    sessionStorage.setItem(PENDING_QUESTION_KEY, question);
   } catch {
-    tryReplyEl.classList.remove("pending");
-    tryReplyEl.textContent = "SIA is temporarily unavailable - please try again in a moment.";
+    // private mode etc. - they'll just retype it in the chat
   }
-  trySubmitEl.disabled = false;
+  tryNoteEl.textContent = "Great question! Sign up free below (30 seconds) and SIA's answer is one tap away.";
+  setAuthMode("signup");
+  document.getElementById("auth-section").scrollIntoView({ behavior: "smooth", block: "start" });
 });
+
+function prefillPendingQuestion() {
+  let question = null;
+  try {
+    question = sessionStorage.getItem(PENDING_QUESTION_KEY);
+    sessionStorage.removeItem(PENDING_QUESTION_KEY);
+  } catch {
+    return;
+  }
+  if (question && !inputEl.value) {
+    inputEl.value = question;
+    inputEl.focus();
+  }
+}
 
 // Most visitors are first-timers, not returning users - default to Sign up
 // (a referral-link visitor especially can't possibly have an account yet).

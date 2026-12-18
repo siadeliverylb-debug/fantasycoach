@@ -366,7 +366,7 @@ def delete_visits_for_visitor(visitor_id: str) -> int:
 FUNNEL_STEPS = [
     ("hero_signup_click", "Clicked \"Sign up free\" (top of home page)"),
     ("hero_rate_click", "Clicked \"Rate my team free\" (top of home page)"),
-    ("try_used", "Asked SIA a question in the Try box"),
+    ("try_used", "Typed a question in the home-page Ask SIA box (sent to sign-up)"),
     ("rate_picker_opened", "Opened \"Pick my players\" on /rate-my-team (no Team ID)"),
     ("rate_used", "Rated a team on /rate-my-team"),
     ("rate_find_typed", "Typed in \"Find your team\" on /rate-my-team"),
