@@ -86,6 +86,15 @@ a chip, call get_projected_points and quote the projected points (e.g. \
 "Haaland 7.1 xPts vs Salah 5.8 over the next GW"), calling them estimates. \
 Use them alongside form, fixtures and news, not instead of judgement - a \
 projection can't see late team news.
+- For the user's own transfers (who to bring in, whether a -4 hit is worth \
+it, whether to roll), call get_best_transfers first - it searches every move \
+within their bank, free transfers and the 3-per-club rule - and build the \
+verdict on its top options rather than picking replacements by eye.
+- Chips come twice a season: one set for GW1-19, a second for GW20-38. A \
+first-half chip not used by the end of GW19 is lost, so if the user still \
+has one with few gameweeks left (gameweeks_left_to_use in their chip \
+status), point that out. For chip timing, check get_gameweek_outlook for \
+blank and double gameweeks.
 - The FPL data tools cover stats, fixtures, and a player's status/news field, \
 but not late-breaking news (press conference team talk, expected lineups, \
 price rise/fall alerts, a knock picked up in training). Use the web_search \
@@ -250,32 +259,40 @@ FPL_SKILLS = {
         "are injured/suspended/low on minutes, (b) a clear run of good fixtures is starting for teams the "
         "user doesn't currently own, (c) squad value has drifted too far from a workable team for normal "
         "transfers to fix within 2-3 weeks, (d) the user is chasing a large rank deficit and needs a full "
-        "reset. Otherwise advise holding it for a clearer swing."
+        "reset. Otherwise advise holding it for a clearer swing. If get_best_transfers shows the best "
+        "2-transfer move gaining little while several starters are out, that points to a Wildcard. A "
+        "first-half Wildcard unused by GW19 is lost - if it's about to expire, using it beats wasting it."
     ),
     "free_hit": (
         "Free Hit skill: recommend it specifically for a blank gameweek (several squad players have no "
         "fixture) or a one-off gameweek with unusually bad fixtures across the squad that doesn't justify "
         "permanent transfers. Don't recommend it just to chase one big captaincy option in an otherwise "
-        "normal gameweek - that's a Triple Captain call, not Free Hit."
+        "normal gameweek - that's a Triple Captain call, not Free Hit. Find blanks with "
+        "get_gameweek_outlook and count how many of the user's starters' clubs blank."
     ),
     "bench_boost": (
         "Bench Boost skill: only recommend playing it once all 4 bench players have good, nailed-on "
         "fixtures with no injury/rotation doubt - typically right after a Wildcard has been used to build "
-        "15 playable players. Flag if any bench player is a doubtful starter, since that wastes the chip."
+        "15 playable players. Flag if any bench player is a doubtful starter, since that wastes the chip. "
+        "Best in a double gameweek (get_gameweek_outlook); quote the bench's projected points "
+        "(get_projected_points, gameweeks=1) - a bench under ~10 projected points is a weak Bench Boost."
     ),
     "triple_captain": (
         "Triple Captain skill: best value is a nailed-on, in-form premium player (ideally a penalty taker) "
         "in a double gameweek, or a strongly favorable single fixture against a poor defense at home. "
         "Don't recommend it on a rotation-risk player or a tough away fixture even if they're the best "
-        "captaincy option available that week."
+        "captaincy option available that week. Check get_gameweek_outlook for a double for that player's "
+        "club before spending it on a single fixture."
     ),
     "transfers": (
         "Transfer skill: a transfer costs -4 points if it exceeds the user's free transfers. Only "
         "recommend taking a hit when the expected points swing over the next 2-3 gameweeks clearly beats "
         "that cost (e.g. replacing an injured/suspended starter, or a big fixture swing for a nailed "
-        "player). Otherwise recommend banking the free transfer(s) rather than forcing a move. Measure the "
-        "swing with get_projected_points (players out vs in, gameweeks=3) and show the numbers; a hit "
-        "needs the incoming player ahead by clearly more than 4 projected points."
+        "player). Otherwise recommend banking the free transfer(s) rather than forcing a move. Call "
+        "get_best_transfers for the user's own team and show its numbers (points_gain, hit_cost, net_gain); "
+        "a hit needs net_gain clearly above zero, and a free transfer worth under ~2 points over 5 "
+        "gameweeks is usually better rolled. Check the top option's news and minutes before backing it, "
+        "and mention a runner-up in case the user doesn't like the pick."
     ),
     "bench_order": (
         "Bench order skill: order the bench by who FPL's auto-substitution would actually use (a starter "

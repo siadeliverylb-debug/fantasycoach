@@ -9,6 +9,7 @@ from typing import Any
 
 from . import db
 from . import fpl_client as fpl
+from . import planner
 
 # ---------------------------------------------------------------------------
 # Lookup helpers built from bootstrap-static
@@ -547,15 +548,37 @@ CHIP_NAMES = {
 
 
 def get_chip_status(team_id: int) -> list[dict]:
+    """Each chip's status for the half-season window the next gameweek is in.
+    FPL gives every chip twice (GW1/2-19 and GW20-38, per bootstrap-static's
+    "chips"), so a Wildcard used in GW8 doesn't mean no Wildcard after GW19 -
+    and an unused first-half chip is lost after GW19."""
     try:
         used = fpl.get_entry_history(team_id).get("chips", [])
     except Exception:
         used = []
-    used_by_key = {c["name"]: c["event"] for c in used}
-    return [
-        {"key": key, "name": name, "used": key in used_by_key, "used_gameweek": used_by_key.get(key)}
-        for key, name in CHIP_NAMES.items()
-    ]
+    deadline = get_next_deadline()
+    next_gw = deadline.get("id") if "error" not in deadline else None
+    windows = planner.chip_windows(used, next_gw)
+    out = []
+    for key, name in CHIP_NAMES.items():
+        w = windows.get(key)
+        if w is None:  # no window data - fall back to "used at any point"
+            hit = next((c["event"] for c in used if c["name"] == key), None)
+            out.append({"key": key, "name": name, "used": hit is not None, "used_gameweek": hit})
+            continue
+        used_gw = w["used_gameweek"]
+        expired = not w["in_window"] and used_gw is None
+        out.append({
+            "key": key,
+            "name": name,
+            "used": used_gw is not None or expired,
+            "used_gameweek": used_gw,
+            "expired": expired,
+            "window": f"GW{w['window_start']}-{w['window_end']}",
+            "expires_after_gameweek": w["window_end"],
+            "gameweeks_left_to_use": (w["window_end"] - next_gw + 1) if (next_gw and w["in_window"] and used_gw is None) else 0,
+        })
+    return out
 
 
 MAX_BANKED_FREE_TRANSFERS = 5  # current FPL rule - adjust here if FPL changes the cap
@@ -990,6 +1013,44 @@ TOOLS: list[dict] = [
         "input_schema": {"type": "object", "properties": {}, "required": []},
     },
     {
+        "name": "get_best_transfers",
+        "description": (
+            "Search the CURRENT USER's own squad for the best transfers: tries every 1-transfer move and "
+            "the strongest 2-transfer combinations within their bank, the 3-per-club rule and their free "
+            "transfers, scoring each by the projected points of the best XI plus captain over the next "
+            "gameweeks, minus -4 hits. Returns the squad's baseline projection, the top single and double "
+            "moves with points_gain / hit_cost / net_gain, free transfers, bank and chip status. Use it for "
+            "any 'who should I transfer / is a hit worth it / should I roll' question before giving a "
+            "verdict, then sanity-check the top option (injury news, minutes, price) in your answer. If "
+            "net_gain of the best move is small (under ~2 points over 5 gameweeks), rolling the transfer "
+            "is usually better."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "team_id": {"type": "integer", "description": "The user's own FPL team/entry ID"},
+                "gameweeks": {"type": "integer", "description": "Planning horizon, 1-6 gameweeks (default 5)"},
+                "max_transfers": {"type": "integer", "description": "1 or 2 (default 2)"},
+            },
+            "required": ["team_id"],
+        },
+    },
+    {
+        "name": "get_gameweek_outlook",
+        "description": (
+            "Upcoming blank and double gameweeks: for each of the next gameweeks, which clubs have no "
+            "fixture (blank) or two (double), plus clubs with postponed matches still to be rescheduled "
+            "(likely future doubles). Use it for chip timing (Bench Boost and Triple Captain in doubles, "
+            "Free Hit in big blanks), and before recommending transfers or captains around those weeks."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "gameweeks": {"type": "integer", "description": "How many gameweeks ahead, 1-12 (default 8)"},
+            },
+        },
+    },
+    {
         "name": "get_my_next_gameweek_squad",
         "description": (
             "Get the CURRENT USER's own squad as planned for the upcoming, not-yet-played gameweek "
@@ -1048,7 +1109,25 @@ TOOLS: list[dict] = [
     },
 ]
 
+def get_best_transfers(team_id: int, gameweeks: int = 5, max_transfers: int = 2, user_id: int | None = None) -> dict:
+    """The user's own squad (saved plan or last squad), searched for the best
+    1- and 2-transfer moves by planner.best_transfers."""
+    squad = get_next_gameweek_squad(team_id, user_id=user_id)
+    if "error" in squad:
+        return squad
+    result = planner.best_transfers(squad, gameweeks=gameweeks, max_transfers=max_transfers)
+    if "error" not in result:
+        result["chips"] = squad.get("chips")
+    return result
+
+
+def get_gameweek_outlook(gameweeks: int = 8) -> dict:
+    return planner.gameweek_outlook(gameweeks)
+
+
 _DISPATCH = {
+    "get_best_transfers": get_best_transfers,
+    "get_gameweek_outlook": get_gameweek_outlook,
     "get_projected_points": get_projected_points,
     "search_players": search_players,
     "compare_players": compare_players,
@@ -1063,7 +1142,7 @@ _DISPATCH = {
 
 # Tools that need the logged-in user's own id (not something the model can
 # supply itself) get it injected here rather than exposed as a tool_input field.
-_NEEDS_USER_ID = {"get_my_next_gameweek_squad"}
+_NEEDS_USER_ID = {"get_my_next_gameweek_squad", "get_best_transfers"}
 
 
 def call_tool(name: str, tool_input: dict, user_id: int | None = None) -> dict:

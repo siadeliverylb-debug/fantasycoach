@@ -106,6 +106,16 @@ const pointsBreakdownCloseEl = document.getElementById("points-breakdown-close")
 // instead of a sentence. Paired with GAMEWEEK_SUMMARY_WORD, which renders
 // the same stats as a plain-language hover tooltip, since a bare emoji row
 // on its own can be ambiguous.
+// Chips come twice a season (GW1-19 and GW20-38); the status is for the
+// current half. An unused first-half chip expires after its window.
+function chipLabel(chip) {
+  if (chip.expired) return `${chip.name}: Expired`;
+  if (chip.used) return `${chip.name}: Used (GW${chip.used_gameweek})`;
+  return chip.expires_after_gameweek
+    ? `${chip.name}: Available until GW${chip.expires_after_gameweek}`
+    : `${chip.name}: Available`;
+}
+
 function _repeatIcon(icon, count) {
   return count > 3 ? `${icon}×${count}` : icon.repeat(count);
 }
@@ -1197,7 +1207,7 @@ function renderSquad(data) {
   for (const chip of data.chips || []) {
     const pill = document.createElement("span");
     pill.className = `chip-pill ${chip.used ? "used" : "unused"}`;
-    pill.textContent = chip.used ? `${chip.name}: Used (GW${chip.used_gameweek})` : `${chip.name}: Available`;
+    pill.textContent = chipLabel(chip);
     squadChipsEl.appendChild(pill);
   }
   if (data.active_chip) {
@@ -1286,7 +1296,7 @@ function renderNextGwSquad(data) {
   for (const chip of data.chips || []) {
     const pill = document.createElement("span");
     pill.className = `chip-pill ${chip.used ? "used" : "unused"}`;
-    pill.textContent = chip.used ? `${chip.name}: Used (GW${chip.used_gameweek})` : `${chip.name}: Available`;
+    pill.textContent = chipLabel(chip);
     squadChipsEl.appendChild(pill);
   }
 
