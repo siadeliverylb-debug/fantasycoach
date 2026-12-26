@@ -1944,6 +1944,11 @@ header .disclaimer {
   color: var(--muted);
 }
 
+.admin-research-summary {
+  margin: 8px 0 12px;
+  line-height: 1.5;
+}
+
 /* Rate My Team: "Find your team" by name (primary path). */
 .rate-find {
   margin-bottom: 6px;

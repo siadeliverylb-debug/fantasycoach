@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from datetime import datetime, timezone
 
 import anthropic
 
@@ -477,7 +478,7 @@ def chat(
     messages: list[dict] = [dict(m) for m in history]
 
     system = _cached_system(
-        SYSTEM_PROMPT,
+        _system_prompt_with_briefing(),
         f"\n\n{FPL_SKILLS[skill]}" if skill else "",
         (
             f"\n\nThe current user's own FPL team ID is {team_id.strip()}. "
@@ -581,7 +582,7 @@ def get_draft_advice_structured(
     captain_web_name, vice_web_name}."""
     client = _get_client()
     system = _cached_system(
-        SYSTEM_PROMPT,
+        _system_prompt_with_briefing(),
         f"\n\nThe current user's own FPL team ID is {team_id.strip()}."
         if team_id and team_id.strip().isdigit() else "",
     )
@@ -793,7 +794,7 @@ def get_captain_picks_content(gameweek: int) -> dict:
     cache this once per gameweek rather than regenerating it per visitor."""
     client = _get_client()
     system = _cached_system(
-        SYSTEM_PROMPT,
+        _system_prompt_with_briefing(),
         "\n\nThis particular response is plain copy for a public web page, not a chat "
         "reply - do NOT use the {{player:...}} tag syntax here, there's no chat UI to "
         "render it into a chip. Just write each player's plain name.",
@@ -882,6 +883,181 @@ DIFFERENTIALS_SCHEMA = {
 }
 
 
+# --- Gameweek research ---------------------------------------------------
+# Once a gameweek opens (and again daily, and more often in the last day
+# before the deadline - see main._research_due), SIA researches the latest
+# FPL news on the web: injuries and press-conference updates, suspensions,
+# expected line-ups and rotation, penalty takers, blanks/doubles, captain
+# options. The briefing is stored in page_cache and added to the system
+# prompt of every chat and the public picks pages, so every answer starts
+# from this week's news without each user paying for searches.
+GW_RESEARCH_CACHE_KEY = "gw_research"
+BRIEFING_MAX_CHARS = 4000
+RESEARCH_MAX_ITEMS = 20
+_RESEARCH_MAX_STEPS = 15  # tool-use / pause_turn rounds - a safety stop
+
+RESEARCH_WEB_SEARCH = {
+    "type": "web_search_20260209",
+    "name": "web_search",
+    "max_uses": 8,
+    "allowed_domains": [
+        "premierleague.com",
+        "fantasy.premierleague.com",
+        "bbc.co.uk",
+        "bbc.com",
+        "skysports.com",
+        "theguardian.com",
+        "fantasyfootballscout.co.uk",
+        "fantasyfootballhub.co.uk",
+        "espn.com",
+    ],
+}
+_RESEARCH_FPL_TOOLS = {
+    "search_players", "compare_players", "get_projected_points", "get_top_performers",
+    "get_fixture_difficulty", "get_gameweek_status", "get_gameweek_outlook",
+}
+
+GW_RESEARCH_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "summary": {
+            "type": "string",
+            "description": "3-4 sentences: the gameweek's biggest FPL storylines a manager must know",
+        },
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "category": {
+                        "type": "string",
+                        "enum": ["injury", "suspension", "team_news", "penalties", "fixtures",
+                                 "captaincy", "transfers", "other"],
+                    },
+                    "player": {"type": "string", "description": "the player's FPL short name, or \"\" if not about one player"},
+                    "team": {"type": "string", "description": "club short name (e.g. ARS), or \"\""},
+                    "detail": {
+                        "type": "string",
+                        "description": "one specific sentence with the news and its date if known, e.g. 'Ruled out for 3 weeks with a hamstring injury (Arteta, 24 Dec press conference)'",
+                    },
+                    "source": {"type": "string", "description": "site the news came from, e.g. 'BBC Sport', or 'FPL data'"},
+                },
+                "required": ["category", "player", "team", "detail", "source"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["summary", "items"],
+    "additionalProperties": False,
+}
+
+
+def _research_tools() -> list[dict]:
+    chosen = [RESEARCH_WEB_SEARCH] + [t for t in tools.TOOLS if t.get("name") in _RESEARCH_FPL_TOOLS]
+    return [*chosen[:-1], {**chosen[-1], "cache_control": {"type": "ephemeral"}}]
+
+
+def get_gameweek_research(gameweek: int, deadline_time: str) -> dict:
+    """SIA's research for the upcoming gameweek: web news plus FPL data,
+    returned as {"summary", "items": [{category, player, team, detail,
+    source}]}. Not user-specific - the caller stores it once for everyone."""
+    client = _get_client()
+    today = datetime.now(timezone.utc).strftime("%A %d %B %Y")
+    system = _cached_system(
+        SYSTEM_PROMPT,  # not the briefing - the research shouldn't feed on its own last run
+        "\n\nThis is a research job, not a chat reply: plain text only, no {{player:...}} tags.",
+    )
+    prompt = (
+        f"Today is {today}. Research Fantasy Premier League gameweek {gameweek} "
+        f"(deadline {deadline_time} UTC) so you can advise every manager this week. Use web_search "
+        "for news the FPL data doesn't carry yet, and the FPL tools for data. Cover:\n"
+        "1. Injuries, knocks and returns from the latest press conferences - prioritise popular and "
+        "premium players (high ownership) and anyone doubtful;\n"
+        "2. Suspensions and players one booking from a ban;\n"
+        "3. Expected line-ups and rotation risk (fixture congestion, cup games, new managers);\n"
+        "4. Penalty or set-piece taker changes;\n"
+        "5. Blank and double gameweeks coming up (get_gameweek_outlook);\n"
+        "6. The strongest captain options for this gameweek (get_projected_points, gameweeks=1) and why;\n"
+        "7. Notable transfer trends or price changes worth acting on.\n"
+        f"Give at most {RESEARCH_MAX_ITEMS} items, most important first. Only include facts you "
+        "found with web_search or the tools - never from memory - and name the source of each. "
+        "Prefer news from the last 7 days and say when it was reported. Skip anything you couldn't confirm."
+    )
+    messages: list[dict] = [{"role": "user", "content": prompt}]
+    research_tools = _research_tools()
+
+    for _ in range(_RESEARCH_MAX_STEPS):
+        response = _create_message(client,
+            model=MODEL,
+            max_tokens=MAX_TOKENS,
+            system=system,
+            tools=research_tools,
+            messages=messages,
+            output_config={"format": {"type": "json_schema", "schema": GW_RESEARCH_SCHEMA}},
+        )
+        _log_usage(None, "gw_research", MODEL, response)
+
+        if response.stop_reason == "pause_turn":
+            # The server-side web_search loop paused a long turn; send it back to continue.
+            messages.append({"role": "assistant", "content": response.content})
+            continue
+        if response.stop_reason == "tool_use":
+            messages.append({"role": "assistant", "content": response.content})
+            tool_results = []
+            for block in response.content:
+                if block.type == "tool_use":
+                    result = tools.call_tool(block.name, block.input)
+                    tool_results.append({
+                        "type": "tool_result",
+                        "tool_use_id": block.id,
+                        "content": json.dumps(result),
+                    })
+            messages.append({"role": "user", "content": tool_results})
+            continue
+        if response.stop_reason == "refusal":
+            raise RuntimeError("gameweek research was refused")
+
+        text = next((b.text for b in reversed(response.content) if b.type == "text"), "{}")
+        content = json.loads(text)
+        content["summary"] = strip_player_tags(content.get("summary", ""))
+        content["items"] = [
+            {**item, "detail": strip_player_tags(item.get("detail", ""))}
+            for item in content.get("items", [])[:RESEARCH_MAX_ITEMS]
+        ]
+        return content
+    raise RuntimeError("gameweek research didn't finish within the step limit")
+
+
+def gameweek_briefing_text() -> str:
+    """The stored research for the upcoming gameweek, as a block for the
+    system prompt - empty when there is none yet or it's for another
+    gameweek (a stale week's news would mislead)."""
+    try:
+        cached = db.get_page_cache(GW_RESEARCH_CACHE_KEY)
+        next_gw = tools.get_next_deadline().get("id")
+    except Exception:
+        return ""
+    if not cached or cached["gameweek"] != next_gw:
+        return ""
+    content = cached["content"]
+    when = datetime.fromtimestamp(cached["generated_at"], timezone.utc).strftime("%a %d %b %H:%M UTC")
+    lines = [
+        f"\n\nGameweek {cached['gameweek']} research briefing - your own research from {when}. "
+        "Use it as context for news the FPL data doesn't show yet. It can be up to a day old: for a "
+        "call that hinges on late team news, check web_search too, and present news as reported, "
+        "not certain.",
+        content.get("summary", ""),
+    ]
+    for item in content.get("items", []):
+        who = " ".join(x for x in (item.get("player"), f"({item['team']})" if item.get("team") else "") if x)
+        lines.append(f"- [{item.get('category')}] {who + ': ' if who else ''}{item.get('detail')} ({item.get('source')})")
+    return "\n".join(lines)[:BRIEFING_MAX_CHARS]
+
+
+def _system_prompt_with_briefing() -> str:
+    return SYSTEM_PROMPT + gameweek_briefing_text()
+
+
 def get_differentials_content(gameweek: int) -> dict:
     """Generates the copy for the public /differentials page - low-ownership
     FPL picks with strong underlying stats for the upcoming gameweek, for a
@@ -890,7 +1066,7 @@ def get_differentials_content(gameweek: int) -> dict:
     regenerating it per visitor. Mirrors get_captain_picks_content."""
     client = _get_client()
     system = _cached_system(
-        SYSTEM_PROMPT,
+        _system_prompt_with_briefing(),
         "\n\nThis particular response is plain copy for a public web page, not a chat "
         "reply - do NOT use the {{player:...}} tag syntax here, there's no chat UI to "
         "render it into a chip. Just write each player's plain name.",

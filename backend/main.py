@@ -9,6 +9,7 @@ import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 
 import requests
@@ -1187,6 +1188,21 @@ def admin_usage(admin: dict = Depends(require_admin)) -> list[AdminUserUsage]:
     return out
 
 
+@app.get("/api/admin/research")
+def admin_research(admin: dict = Depends(require_admin)) -> dict:
+    """SIA's latest gameweek research briefing, for the admin page."""
+    cached = db.get_page_cache(agent.GW_RESEARCH_CACHE_KEY)
+    if cached is None:
+        return {"gameweek": None}
+    return {
+        "gameweek": cached["gameweek"],
+        "generated_at": cached["generated_at"],
+        "runs": cached["content"].get("runs", 1),
+        "summary": cached["content"].get("summary", ""),
+        "items": cached["content"].get("items", []),
+    }
+
+
 @app.get("/api/admin/visitors")
 def admin_visitors(days: int = 30, country: str | None = None, admin: dict = Depends(require_admin)) -> dict:
     return {
@@ -1421,6 +1437,53 @@ def _get_picks_cached(key: str, gameweek: int) -> dict:
     return _regenerate_picks(key, gameweek)
 
 
+# SIA's gameweek research (agent.get_gameweek_research): once when a new
+# gameweek opens, then daily, then every few hours in the last day before
+# the deadline when press conferences and team news land. Capped per
+# gameweek - each run is one Opus call with up to 8 web searches (~$0.40).
+RESEARCH_REFRESH_SECONDS = 24 * 3600
+RESEARCH_FINAL_WINDOW_SECONDS = 30 * 3600
+RESEARCH_FINAL_REFRESH_SECONDS = 6 * 3600
+RESEARCH_MAX_RUNS_PER_GAMEWEEK = 5
+RESEARCH_RETRY_AFTER_FAILURE_SECONDS = 30 * 60
+_research_last_failure = 0.0
+
+
+def _research_due(cached: dict | None, gameweek: int, deadline_ts: float, now: float) -> bool:
+    if now >= deadline_ts:
+        return False
+    if cached is None or cached["gameweek"] != gameweek:
+        return True
+    if cached["content"].get("runs", 1) >= RESEARCH_MAX_RUNS_PER_GAMEWEEK:
+        return False
+    age = now - cached["generated_at"]
+    if age >= RESEARCH_REFRESH_SECONDS:
+        return True
+    return deadline_ts - now <= RESEARCH_FINAL_WINDOW_SECONDS and age >= RESEARCH_FINAL_REFRESH_SECONDS
+
+
+def _refresh_research_if_due(next_deadline: dict) -> None:
+    global _research_last_failure
+    now = time.time()
+    if now - _research_last_failure < RESEARCH_RETRY_AFTER_FAILURE_SECONDS:
+        return
+    gameweek = next_deadline["id"]
+    deadline_ts = datetime.fromisoformat(next_deadline["deadline_time"].replace("Z", "+00:00")).timestamp()
+    cached = db.get_page_cache(agent.GW_RESEARCH_CACHE_KEY)
+    if not _research_due(cached, gameweek, deadline_ts, now):
+        return
+    try:
+        content = agent.get_gameweek_research(gameweek, next_deadline["deadline_time"])
+    except Exception:
+        _research_last_failure = now
+        logger.exception("Gameweek research failed for GW%s", gameweek)
+        return
+    previous_runs = cached["content"].get("runs", 1) if cached and cached["gameweek"] == gameweek else 0
+    content["runs"] = previous_runs + 1
+    db.set_page_cache(agent.GW_RESEARCH_CACHE_KEY, gameweek, now, content)
+    logger.info("Gameweek research stored for GW%s (run %s, %s items)", gameweek, content["runs"], len(content.get("items", [])))
+
+
 def _keep_picks_warm() -> None:
     """Runs for the life of the process (started from _lifespan): every few
     minutes, generates picks content that's missing or for a past gameweek -
@@ -1432,6 +1495,8 @@ def _keep_picks_warm() -> None:
             next_deadline = tools.get_next_deadline()
             if "error" not in next_deadline:
                 gameweek = next_deadline["id"]
+                # Research first, so a new gameweek's picks pages are written from it.
+                _refresh_research_if_due(next_deadline)
                 for key in _PICKS_GENERATORS:
                     cached = db.get_page_cache(key)
                     if cached is not None and cached["gameweek"] == gameweek:

@@ -424,8 +424,43 @@ activityMarkSeenEl.addEventListener("click", () => {
   loadActivity();
 });
 
+const RESEARCH_ICON = {
+  injury: "🩹", suspension: "🟥", team_news: "📋", penalties: "🎯",
+  fixtures: "📅", captaincy: "©️", transfers: "🔁", other: "📰",
+};
+
+async function loadResearch() {
+  const metaEl = document.getElementById("research-meta");
+  const summaryEl = document.getElementById("research-summary");
+  const listEl = document.getElementById("research-list");
+  try {
+    const res = await fetch("/api/admin/research");
+    const data = await res.json();
+    listEl.innerHTML = "";
+    if (!res.ok || !data.gameweek) {
+      metaEl.textContent = "No research yet - SIA researches each gameweek automatically.";
+      summaryEl.hidden = true;
+      return;
+    }
+    const when = new Date(data.generated_at * 1000).toLocaleString();
+    metaEl.textContent = `GW${data.gameweek} · researched ${when} · run ${data.runs} of up to 5 this gameweek`;
+    summaryEl.textContent = data.summary;
+    summaryEl.hidden = !data.summary;
+    for (const item of data.items || []) {
+      const li = document.createElement("li");
+      li.className = "admin-activity-item";
+      const who = [item.player, item.team ? `(${item.team})` : ""].filter(Boolean).join(" ");
+      li.textContent = `${RESEARCH_ICON[item.category] || "📰"} ${who ? who + ": " : ""}${item.detail} — ${item.source}`;
+      listEl.appendChild(li);
+    }
+  } catch {
+    metaEl.textContent = "Couldn't load the research.";
+  }
+}
+
 loadAdminUsage();
 loadPromoCodes();
 loadMaintenanceMode();
 loadActivity();
+loadResearch();
 setInterval(loadActivity, 60 * 1000);
