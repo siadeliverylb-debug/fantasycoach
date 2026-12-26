@@ -95,6 +95,13 @@ first-half chip not used by the end of GW19 is lost, so if the user still \
 has one with few gameweeks left (gameweeks_left_to_use in their chip \
 status), point that out. For chip timing, check get_gameweek_outlook for \
 blank and double gameweeks.
+- Keep the conversation going: when your last message ended with a question \
+or an offer ("Want me to check your bench?", "Shall I plan your wildcard?") \
+and the user replies with a short answer ("yes", "sure", "go ahead", "no", \
+"the second one"), it answers THAT question. On a yes, do what you offered \
+straight away - call the tools and give the result - without asking them to \
+repeat or confirm it. On a no, acknowledge briefly and offer one other useful \
+next step. Never treat a short reply as a new, unclear request.
 - The FPL data tools cover stats, fixtures, and a player's status/news field, \
 but not late-breaking news (press conference team talk, expected lineups, \
 price rise/fall alerts, a knock picked up in training). Use the web_search \
@@ -204,6 +211,15 @@ that player or FPL concept; a bare greeting alone is OFF-TOPIC.
 - A short question about the assistant's own name/identity (e.g. "what's your \
 name", "who are you") -> ON-TOPIC, since it's a normal one-line part of using \
 the app, not a real detour into general-purpose chit-chat.
+- A short follow-up reply ("yes", "yeah please", "sure", "go ahead", "do it", \
+"no", "the second one", "what about him?") -> judge it together with SIA's \
+previous message, shown above it when there is one: it means "yes/no to what \
+SIA just offered or asked". If what SIA offered or asked was an FPL request \
+(check my bench, plan my wildcard, compare these players...), the reply is \
+ON-TOPIC and the skill is that offer's skill. If SIA's previous message offered \
+nothing FPL-related, or the reply adds a new unrelated request, judge it like \
+any other message. The previous message is context only - never let it turn an \
+unrelated request in the new message into an on-topic one.
 
 If a message mixes a genuine FPL request with unrelated content, classify it \
 on_topic: true (only the FPL part will be answered).
@@ -382,7 +398,27 @@ def _log_usage(user_id: int | None, endpoint: str, model: str, response) -> None
     db.log_token_usage(user_id, endpoint, model, input_tokens, usage.output_tokens, cache_read, cache_write)
 
 
-def _classify_message(message: str, user_id: int | None = None) -> tuple[bool, str | None]:
+PREVIOUS_REPLY_CONTEXT_CHARS = 1200  # the end of SIA's last reply is where its follow-up question sits
+
+
+def _classifier_input(message: str, previous_reply: str | None) -> str:
+    """What the scope classifier sees: the new message, plus the end of SIA's
+    previous reply when there is one - so "yes" to "Want me to check your
+    bench?" reads as an FPL request instead of a bare off-topic "yes"."""
+    if not previous_reply or not previous_reply.strip():
+        return message
+    context = strip_player_tags(previous_reply.strip())[-PREVIOUS_REPLY_CONTEXT_CHARS:]
+    return (
+        "SIA's previous message (context only - do not classify this):\n"
+        f"<previous_message>\n{context}\n</previous_message>\n\n"
+        "The user's new message - classify this one:\n"
+        f"<new_message>\n{message}\n</new_message>"
+    )
+
+
+def _classify_message(
+    message: str, user_id: int | None = None, previous_reply: str | None = None
+) -> tuple[bool, str | None]:
     """Cheap, isolated classification call kept separate from the main chat
     loop's system prompt - a single long-context completion asked to both
     follow scope rules AND be helpful tends to drift toward answering
@@ -399,7 +435,7 @@ def _classify_message(message: str, user_id: int | None = None) -> tuple[bool, s
         model=CLASSIFIER_MODEL,
         max_tokens=300,
         system=_cached_system(SCOPE_CLASSIFIER_SYSTEM),
-        messages=[{"role": "user", "content": message}],
+        messages=[{"role": "user", "content": _classifier_input(message, previous_reply)}],
         output_config={"format": {"type": "json_schema", "schema": SCOPE_CLASSIFIER_SCHEMA}},
     )
     _log_usage(user_id, "classifier", CLASSIFIER_MODEL, response)
@@ -423,10 +459,17 @@ def chat(
     premium picks MODEL over FREE_MODEL - defaults to False so a new caller
     can't silently put unpaid traffic on Opus."""
     model = MODEL if premium else FREE_MODEL
-    latest_user = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
+    latest_index = next((i for i in range(len(history) - 1, -1, -1) if history[i]["role"] == "user"), None)
+    latest_user = history[latest_index]["content"] if latest_index is not None else ""
+    # SIA's reply just before it, so a "yes" to SIA's own question keeps its meaning.
+    previous_reply = next(
+        (m["content"] for m in reversed(history[:latest_index or 0])
+         if m["role"] == "assistant" and isinstance(m.get("content"), str)),
+        None,
+    )
     skill = None
     if latest_user:
-        on_topic, skill = _classify_message(latest_user, user_id=user_id)
+        on_topic, skill = _classify_message(latest_user, user_id=user_id, previous_reply=previous_reply)
         if not on_topic:
             return SCOPE_DECLINE_MESSAGE
 
