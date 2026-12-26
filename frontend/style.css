@@ -1944,6 +1944,11 @@ header .disclaimer {
   color: var(--muted);
 }
 
+.admin-research-status {
+  margin: 6px 0;
+  font-size: 0.9rem;
+}
+
 .admin-research-summary {
   margin: 8px 0 12px;
   line-height: 1.5;

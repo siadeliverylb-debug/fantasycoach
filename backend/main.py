@@ -1190,17 +1190,36 @@ def admin_usage(admin: dict = Depends(require_admin)) -> list[AdminUserUsage]:
 
 @app.get("/api/admin/research")
 def admin_research(admin: dict = Depends(require_admin)) -> dict:
-    """SIA's latest gameweek research briefing, for the admin page."""
+    """SIA's latest gameweek research briefing, for the admin page, plus
+    whether a run is going now and the last failure, if any."""
     cached = db.get_page_cache(agent.GW_RESEARCH_CACHE_KEY)
+    status = dict(_research_status)
     if cached is None:
-        return {"gameweek": None}
+        return {"gameweek": None, **status}
     return {
         "gameweek": cached["gameweek"],
         "generated_at": cached["generated_at"],
         "runs": cached["content"].get("runs", 1),
         "summary": cached["content"].get("summary", ""),
         "items": cached["content"].get("items", []),
+        **status,
     }
+
+
+@app.post("/api/admin/research/run")
+def admin_run_research(admin: dict = Depends(require_admin)) -> dict:
+    """The admin's "Research now": runs SIA's gameweek research in the
+    background right away (one at a time)."""
+    if _research_lock.locked():
+        return {"started": False, "reason": "already running"}
+    next_deadline = tools.get_next_deadline()
+    if "error" in next_deadline:
+        raise HTTPException(503, "Couldn't read the next FPL deadline.")
+    threading.Thread(
+        target=_refresh_research_if_due, args=(next_deadline,), kwargs={"force": True},
+        daemon=True, name="research-now",
+    ).start()
+    return {"started": True}
 
 
 @app.get("/api/admin/visitors")
@@ -1462,25 +1481,41 @@ def _research_due(cached: dict | None, gameweek: int, deadline_ts: float, now: f
     return deadline_ts - now <= RESEARCH_FINAL_WINDOW_SECONDS and age >= RESEARCH_FINAL_REFRESH_SECONDS
 
 
-def _refresh_research_if_due(next_deadline: dict) -> None:
+# What the admin research box shows while a run is going or after one failed
+# - server logs aren't easy to reach, so failures are surfaced there.
+_research_lock = threading.Lock()
+_research_status: dict = {"running_since": None, "last_error": None, "last_error_at": None}
+
+
+def _refresh_research_if_due(next_deadline: dict, force: bool = False) -> None:
+    """force: the admin's "Research now" - skips the schedule (not the lock)."""
     global _research_last_failure
     now = time.time()
-    if now - _research_last_failure < RESEARCH_RETRY_AFTER_FAILURE_SECONDS:
+    if not force and now - _research_last_failure < RESEARCH_RETRY_AFTER_FAILURE_SECONDS:
         return
     gameweek = next_deadline["id"]
     deadline_ts = datetime.fromisoformat(next_deadline["deadline_time"].replace("Z", "+00:00")).timestamp()
     cached = db.get_page_cache(agent.GW_RESEARCH_CACHE_KEY)
-    if not _research_due(cached, gameweek, deadline_ts, now):
+    if not force and not _research_due(cached, gameweek, deadline_ts, now):
         return
+    if not _research_lock.acquire(blocking=False):
+        return  # a run is already going
+    _research_status["running_since"] = now
     try:
         content = agent.get_gameweek_research(gameweek, next_deadline["deadline_time"])
-    except Exception:
+    except Exception as exc:
         _research_last_failure = now
+        _research_status["last_error"] = f"{type(exc).__name__}: {str(exc)[:300]}"
+        _research_status["last_error_at"] = time.time()
         logger.exception("Gameweek research failed for GW%s", gameweek)
         return
+    finally:
+        _research_status["running_since"] = None
+        _research_lock.release()
+    _research_status["last_error"] = None
     previous_runs = cached["content"].get("runs", 1) if cached and cached["gameweek"] == gameweek else 0
     content["runs"] = previous_runs + 1
-    db.set_page_cache(agent.GW_RESEARCH_CACHE_KEY, gameweek, now, content)
+    db.set_page_cache(agent.GW_RESEARCH_CACHE_KEY, gameweek, time.time(), content)
     logger.info("Gameweek research stored for GW%s (run %s, %s items)", gameweek, content["runs"], len(content.get("items", [])))
 
 

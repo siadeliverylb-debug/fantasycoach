@@ -433,10 +433,19 @@ async function loadResearch() {
   const metaEl = document.getElementById("research-meta");
   const summaryEl = document.getElementById("research-summary");
   const listEl = document.getElementById("research-list");
+  const statusEl = document.getElementById("research-status");
   try {
     const res = await fetch("/api/admin/research");
     const data = await res.json();
     listEl.innerHTML = "";
+    const at = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    statusEl.textContent = data.running_since
+      ? `⏳ Researching now (started ${at(data.running_since)}) - usually a few minutes.`
+      : data.last_error
+        ? `⚠️ Last attempt failed at ${at(data.last_error_at)}: ${data.last_error}`
+        : "";
+    statusEl.hidden = !statusEl.textContent;
+    document.getElementById("research-run").disabled = !!data.running_since;
     if (!res.ok || !data.gameweek) {
       metaEl.textContent = "No research yet - SIA researches each gameweek automatically.";
       summaryEl.hidden = true;
@@ -463,4 +472,14 @@ loadPromoCodes();
 loadMaintenanceMode();
 loadActivity();
 loadResearch();
+setInterval(loadResearch, 30 * 1000);
+
+document.getElementById("research-run").addEventListener("click", async (e) => {
+  e.target.disabled = true;
+  try {
+    await fetch("/api/admin/research/run", { method: "POST" });
+  } finally {
+    loadResearch();
+  }
+});
 setInterval(loadActivity, 60 * 1000);
