@@ -900,13 +900,13 @@ RESEARCH_WEB_SEARCH = {
     "type": "web_search_20260209",
     "name": "web_search",
     "max_uses": 8,
+    # Only sites Anthropic's web search can fetch: listing one it can't
+    # (bbc.co.uk, bbc.com, theguardian.com - 400 "not accessible to our
+    # user agent", 2026-12-26) fails the whole request.
     "allowed_domains": [
         "premierleague.com",
         "fantasy.premierleague.com",
-        "bbc.co.uk",
-        "bbc.com",
         "skysports.com",
-        "theguardian.com",
         "fantasyfootballscout.co.uk",
         "fantasyfootballhub.co.uk",
         "espn.com",
@@ -940,7 +940,7 @@ GW_RESEARCH_SCHEMA = {
                         "type": "string",
                         "description": "one specific sentence with the news and its date if known, e.g. 'Ruled out for 3 weeks with a hamstring injury (Arteta, 24 Dec press conference)'",
                     },
-                    "source": {"type": "string", "description": "site the news came from, e.g. 'BBC Sport', or 'FPL data'"},
+                    "source": {"type": "string", "description": "site the news came from, e.g. 'Sky Sports', or 'FPL data'"},
                 },
                 "required": ["category", "player", "team", "detail", "source"],
                 "additionalProperties": False,
